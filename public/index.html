@@ -12,7 +12,8 @@
     <div class="global-actions">
       <span id="globalStatusBadge" class="badge">Stopped</span>
       <select id="globalScriptSelect" title="เลือกสคริปต์หลัก"></select>
-      <button id="btnGlobalStart" class="btn-start">Start All</button>
+      <button id="btnGlobalStart" class="btn-start">Start Script All</button>
+      <button id="btnGlobalWorkflowStart" class="btn-start">Start Workflow</button>
       <button id="btnGlobalStop" class="btn-stop">Stop All</button>
     </div>
   </header>
@@ -20,7 +21,7 @@
   <nav class="tabs">
     <button class="tab-btn active" data-tab="1">1. Port Manager</button>
     <button class="tab-btn" data-tab="2">2. Script Studio</button>
-    <button class="tab-btn" data-tab="3">3. Module 3</button>
+    <button class="tab-btn" data-tab="3">3. Workflow Manager</button>
     <button class="tab-btn" data-tab="4">4. Module 4</button>
     <button class="tab-btn" data-tab="5">5. Module 5</button>
   </nav>
@@ -184,7 +185,92 @@
     </div>
 
     <div id="page-3" class="page-view" style="display:none;">
-      <div class="placeholder-box">แท็บที่ 3 — พื้นที่สำหรับต่อยอดระบบที่ 3 ในอนาคต</div>
+      <div class="workflow-toolbar">
+        <div class="workflow-intro">
+          <div class="workflow-main-title">Workflow Manager</div>
+          <div class="workflow-subtitle">จัดกลุ่มงาน เลือก Port และเรียง Script จาก Tab 2 เพื่อให้ระบบทำงานตามลำดับที่กำหนด</div>
+        </div>
+        <div class="workflow-run-controls">
+          <label class="workflow-setting"><input id="workflowRepeat" type="checkbox" checked /> วนซ้ำ</label>
+          <label class="workflow-setting">พักระหว่างรอบ
+            <input id="workflowInterval" type="number" min="1" max="86400" value="60" /> วินาที
+          </label>
+          <button id="btnSaveWorkflowSettings" class="btn-check">บันทึกตั้งค่า</button>
+          <button id="btnWorkflowStart" class="btn-start">▶ เริ่มกำหนดการ</button>
+          <button id="btnWorkflowStop" class="btn-stop" disabled>■ หยุดกำหนดการ</button>
+        </div>
+      </div>
+
+      <div class="workflow-grid">
+        <section class="workflow-panel workflow-groups-panel">
+          <div class="workflow-panel-heading">
+            <div>
+              <div class="workflow-panel-title">กลุ่มงาน</div>
+              <div class="workflow-panel-hint">ลำดับจากบนลงล่าง</div>
+            </div>
+            <button id="btnWorkflowNewGroup" class="btn-add">＋ เพิ่มกลุ่ม</button>
+          </div>
+          <div id="workflowGroupList" class="workflow-group-list"></div>
+          <div class="workflow-list-actions">
+            <button id="btnWorkflowGroupUp" class="btn-move">⬆ เลื่อนขึ้น</button>
+            <button id="btnWorkflowGroupDown" class="btn-move">⬇ เลื่อนลง</button>
+            <button id="btnWorkflowToggleGroup" class="btn-pause-mode">พักกลุ่ม</button>
+            <button id="btnWorkflowDeleteGroup" class="btn-del">ลบกลุ่ม</button>
+          </div>
+        </section>
+
+        <section class="workflow-panel workflow-editor-panel">
+          <div class="workflow-panel-heading">
+            <div>
+              <div class="workflow-panel-title">รายละเอียดกลุ่มงาน</div>
+              <div class="workflow-panel-hint">หนึ่งกลุ่มผูกกับหนึ่ง Port และมี Script ได้หลายขั้นตอน</div>
+            </div>
+            <span id="workflowEditorMode" class="workflow-mode-tag">กลุ่มใหม่</span>
+          </div>
+
+          <div class="workflow-form-grid">
+            <label class="workflow-field workflow-field-wide">ชื่อกลุ่มงาน
+              <input id="workflowGroupName" type="text" maxlength="120" placeholder="เช่น ฟาร์มรอบเช้า / Bot 9101" />
+            </label>
+            <label class="workflow-field">Target / Port
+              <select id="workflowTargetSelect"></select>
+            </label>
+            <label class="workflow-field workflow-enabled-field">
+              <span>สถานะกลุ่ม</span>
+              <span><input id="workflowGroupEnabled" type="checkbox" checked /> เปิดใช้งานกลุ่มนี้</span>
+            </label>
+          </div>
+
+          <div class="workflow-step-heading">
+            <div>
+              <div class="workflow-panel-title">ลำดับ Script</div>
+              <div class="workflow-panel-hint">เลือก Script จาก Tab 2 แล้วกดเพิ่ม สามารถใช้ Script เดิมซ้ำได้</div>
+            </div>
+            <div class="workflow-add-step">
+              <select id="workflowScriptSelect"></select>
+              <button id="btnWorkflowAddStep" class="btn-add">＋ เพิ่ม Step</button>
+            </div>
+          </div>
+
+          <div id="workflowStepList" class="workflow-step-list"></div>
+          <div class="workflow-list-actions workflow-step-actions">
+            <button id="btnWorkflowStepUp" class="btn-move">⬆ เลื่อน Step</button>
+            <button id="btnWorkflowStepDown" class="btn-move">⬇ เลื่อน Step</button>
+            <button id="btnWorkflowRemoveStep" class="btn-del">ลบ Step ที่เลือก</button>
+            <span id="workflowStepCount" class="workflow-count">0 Steps</span>
+          </div>
+
+          <div class="workflow-save-row">
+            <span class="workflow-save-hint">การแก้ไขจะถูกบันทึกเมื่อกดบันทึกกลุ่มงาน</span>
+            <button id="btnWorkflowSaveGroup" class="btn-start">💾 บันทึกกลุ่มงาน</button>
+          </div>
+        </section>
+      </div>
+
+      <div id="workflowRunStatus" class="workflow-run-status">
+        <span class="workflow-status-dot"></span>
+        <span id="workflowRunStatusText">Scheduler หยุดทำงาน</span>
+      </div>
     </div>
     <div id="page-4" class="page-view" style="display:none;">
       <div class="placeholder-box">แท็บที่ 4 — พื้นที่สำหรับต่อยอดระบบที่ 4 ในอนาคต</div>
@@ -205,5 +291,6 @@
   <script src="/js/core.js"></script>
   <script src="/js/tab1-ports.js"></script>
   <script src="/js/tab2-script-studio.js"></script>
+  <script src="/js/tab3-workflow.js"></script>
 </body>
 </html>

@@ -16,7 +16,7 @@ async function resolveNightcampPage(browser) {
   return { context, page };
 }
 
-async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog }) {
+async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, signal }) {
   if (!target || !target.host || !target.port) {
     return { ok: false, error: 'ไม่ได้ระบุ Port เป้าหมาย (host/port)' };
   }
@@ -30,6 +30,9 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog }) {
   if (!scriptCode) {
     return { ok: false, error: 'สคริปต์ว่างเปล่า' };
   }
+  if (signal?.aborted) {
+    return { ok: false, error: 'ผู้ใช้สั่งหยุดการทำงาน' };
+  }
 
   const logFn = (msg, level = 'info') => {
     if (typeof onLog === 'function') {
@@ -39,6 +42,20 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog }) {
 
   let browser = null;
   const activeCdpSessions = new Set();
+  const activeTimers = new Set();
+  let abortHandler = null;
+
+  const cancellationPromise = signal
+    ? new Promise((_, reject) => {
+        abortHandler = () => reject(new Error('ผู้ใช้สั่งหยุดการทำงาน'));
+        if (signal.aborted) {
+          abortHandler();
+        } else {
+          signal.addEventListener('abort', abortHandler, { once: true });
+        }
+      })
+    : new Promise(() => {});
+  cancellationPromise.catch(() => {});
 
   const createCdp = async (targetPage) => {
     const ctx = browser.contexts()[0];
@@ -63,6 +80,25 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog }) {
 
     const wrappedSource = `(async () => {\n${normalizedCode}\n})()`;
 
+    const trackedSetTimeout = (fn, delay, ...args) => {
+      const id = setTimeout(() => {
+        activeTimers.delete(id);
+        fn(...args);
+      }, delay);
+      activeTimers.add(id);
+      return id;
+    };
+    const trackedSetInterval = (fn, delay, ...args) => {
+      const id = setInterval(fn, delay, ...args);
+      activeTimers.add(id);
+      return id;
+    };
+    const trackedClearTimer = (id) => {
+      clearTimeout(id);
+      clearInterval(id);
+      activeTimers.delete(id);
+    };
+
     const sandbox = {
       console: {
         log: (...args) => logFn(args.map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '), 'info'),
@@ -76,10 +112,10 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog }) {
       page,
       target: { ...target, host, port, targetKey, endpoint },
       createCdp,
-      setTimeout,
-      clearTimeout,
-      setInterval,
-      clearInterval,
+      setTimeout: trackedSetTimeout,
+      clearTimeout: trackedClearTimer,
+      setInterval: trackedSetInterval,
+      clearInterval: trackedClearTimer,
       Date,
       Math,
       JSON,
@@ -105,7 +141,7 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog }) {
       }, timeoutMs);
     });
 
-    const result = await Promise.race([executionPromise, timeoutPromise]).finally(() => {
+    const result = await Promise.race([executionPromise, timeoutPromise, cancellationPromise]).finally(() => {
       if (timerId) clearTimeout(timerId);
     });
 
@@ -115,6 +151,14 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog }) {
     logFn(`[PW] ผิดพลาดบน ${targetKey}: ${err.message}`, 'error');
     return { ok: false, error: err.message };
   } finally {
+    if (signal && abortHandler) {
+      signal.removeEventListener('abort', abortHandler);
+    }
+    for (const timer of activeTimers) {
+      clearTimeout(timer);
+      clearInterval(timer);
+    }
+    activeTimers.clear();
     for (const s of activeCdpSessions) {
       await s.detach().catch(() => {});
     }

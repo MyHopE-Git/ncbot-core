@@ -8,7 +8,7 @@ const {
   normalizeHost
 } = require('../utils/storage');
 
-function createPortsRouter({ runner, onTargetsChange }) {
+function createPortsRouter({ runner, workflowRunner, onTargetsChange }) {
   const router = express.Router();
 
   function notifyTargets(targets) {
@@ -100,6 +100,9 @@ function createPortsRouter({ runner, onTargetsChange }) {
     }
     if (target.enabled === false) {
       return res.status(400).json({ error: `Target "${targetKey}" is disabled` });
+    }
+    if (workflowRunner && workflowRunner.isRunning()) {
+      return res.status(409).json({ error: 'Workflow กำลังทำงานอยู่ กรุณาหยุด Workflow ก่อนใช้ Start All แบบเดิม' });
     }
 
     const result = await runner.start(target, scriptName);

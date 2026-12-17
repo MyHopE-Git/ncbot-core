@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "settings": {
+    "repeat": true,
+    "intervalSeconds": 60
+  },
+  "groups": []
+}

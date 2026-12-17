@@ -3,6 +3,7 @@ window.NCBotCore = (() => {
     targets: [],
     scripts: {},
     runningKeys: [],
+    workflowStatus: { running: false, phase: 'idle', cycle: 0, currentGroup: null },
     activeTab: '1'
   };
 
@@ -39,7 +40,10 @@ window.NCBotCore = (() => {
     const activeCount = state.targets.filter((t) => t.enabled !== false).length;
     const pausedCount = state.targets.length - activeCount;
 
-    if (state.runningKeys.length > 0) {
+    if (state.workflowStatus?.running) {
+      globalStatusBadge.textContent = `Workflow รอบ ${state.workflowStatus.cycle || 0}`;
+      globalStatusBadge.className = 'badge active';
+    } else if (state.runningKeys.length > 0) {
       globalStatusBadge.textContent = `Running (${state.runningKeys.length})`;
       globalStatusBadge.className = 'badge active';
     } else {
@@ -55,7 +59,8 @@ window.NCBotCore = (() => {
         fn({
           targets: [...state.targets],
           scripts: { ...state.scripts },
-          runningKeys: [...state.runningKeys]
+          runningKeys: [...state.runningKeys],
+          workflowStatus: { ...state.workflowStatus }
         });
       } catch (err) {
         appendLog({ target: 'UI-MODULE', level: 'error', message: `โมดูลอัปเดตสถานะผิดพลาด: ${err.message}` });
@@ -186,7 +191,27 @@ window.NCBotCore = (() => {
       await syncFromServer();
     });
 
+    document.getElementById('btnGlobalWorkflowStart')?.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/workflows/start', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          appendLog({ target: 'WORKFLOW', level: 'error', message: data.error || 'เริ่ม Workflow ไม่สำเร็จ' });
+        } else {
+          appendLog({ target: 'WORKFLOW', level: 'success', message: 'ส่งคำสั่งเริ่ม Workflow แล้ว' });
+        }
+      } catch (err) {
+        appendLog({ target: 'WORKFLOW', level: 'error', message: `เริ่ม Workflow ผิดพลาด: ${err.message}` });
+      }
+      await syncFromServer();
+    });
+
     document.getElementById('btnGlobalStop')?.addEventListener('click', async () => {
+      try {
+        await fetch('/api/workflows/stop', { method: 'POST' });
+      } catch (err) {
+        appendLog({ target: 'WORKFLOW', level: 'error', message: `หยุด Workflow ไม่สำเร็จ: ${err.message}` });
+      }
       for (const key of [...state.runningKeys]) {
         await stopTargetByKey(key);
       }
@@ -221,6 +246,12 @@ window.NCBotCore = (() => {
       state.targets = Array.isArray(msg.targets) ? msg.targets : [];
       notifyStateChanged();
     }
+    if (msg.type === 'workflow-status') {
+      state.workflowStatus = msg.status && typeof msg.status === 'object'
+        ? msg.status
+        : { running: false, phase: 'idle', cycle: 0, currentGroup: null };
+      notifyStateChanged();
+    }
   } catch {
     // ignore malformed frame
   }
@@ -246,6 +277,7 @@ window.NCBotCore = (() => {
     onStateChange: (fn) => stateListeners.add(fn),
     getTargets: () => [...state.targets],
     getScripts: () => ({ ...state.scripts }),
-    getRunningKeys: () => [...state.runningKeys]
+    getRunningKeys: () => [...state.runningKeys],
+    getWorkflowStatus: () => ({ ...state.workflowStatus })
   };
 })();

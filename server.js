@@ -2,14 +2,18 @@ const http = require('http');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const { createScriptRunner } = require('./src/runner/scriptRunner');
+const { createWorkflowRunner } = require('./src/runner/workflowRunner');
 const {
   PUBLIC_DIR,
   SCRIPTS_FILE,
+  WORKFLOWS_FILE,
+  TARGETS_FILE,
   ensureStorageFiles,
   readJsonSafe
 } = require('./src/utils/storage');
 const { createPortsRouter } = require('./src/routes/ports.routes');
 const { createScriptStudioRouter } = require('./src/routes/scriptStudio.routes');
+const { createWorkflowsRouter } = require('./src/routes/workflows.routes');
 
 const PORT = 3000;
 ensureStorageFiles();
@@ -48,9 +52,18 @@ const runner = createScriptRunner({
   onStatusChange: (runningKeys) => broadcast({ type: 'status', running: runningKeys })
 });
 
+const workflowRunner = createWorkflowRunner({
+  getWorkflows: () => readJsonSafe(WORKFLOWS_FILE, { version: 1, settings: { repeat: true, intervalSeconds: 60 }, groups: [] }),
+  getScripts: () => readJsonSafe(SCRIPTS_FILE, {}),
+  getTargets: () => readJsonSafe(TARGETS_FILE, []),
+  onLog: pushLog,
+  onStatusChange: (status) => broadcast({ type: 'workflow-status', status })
+});
+
 // โมดูล Tab 1: Port Manager & Global Control
 app.use('/api', createPortsRouter({
   runner,
+  workflowRunner,
   onTargetsChange: (targets) => broadcast({ type: 'targets', targets })
 }));
 
@@ -59,8 +72,12 @@ app.use('/api/script-studio', createScriptStudioRouter({
   onLog: pushLog
 }));
 
+// โมดูล Tab 3: Workflow Manager / Scheduler
+app.use('/api/workflows', createWorkflowsRouter({ workflowRunner, runner }));
+
 wss.on('connection', (ws) => {
   ws.send(JSON.stringify({ type: 'status', running: runner.getRunningKeys() }));
+  ws.send(JSON.stringify({ type: 'workflow-status', status: workflowRunner.getStatus() }));
 });
 
 server.listen(PORT, '0.0.0.0', () => {

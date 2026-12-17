@@ -7,6 +7,7 @@ const CAPTURES_DIR = path.join(DATA_DIR, 'captures');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const TARGETS_FILE = path.join(DATA_DIR, 'targets.json');
 const SCRIPTS_FILE = path.join(DATA_DIR, 'scripts.json');
+const WORKFLOWS_FILE = path.join(DATA_DIR, 'workflows.json');
 
 function ensureStorageFiles() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -20,6 +21,13 @@ function ensureStorageFiles() {
     fs.writeFileSync(
       SCRIPTS_FILE,
       JSON.stringify({ sample_flow: ['ping', 'log เริ่มต้นรอบการทำงาน', 'wait 1'] }, null, 2),
+      'utf8'
+    );
+  }
+  if (!fs.existsSync(WORKFLOWS_FILE)) {
+    fs.writeFileSync(
+      WORKFLOWS_FILE,
+      JSON.stringify({ version: 1, settings: { repeat: true, intervalSeconds: 60 }, groups: [] }, null, 2),
       'utf8'
     );
   }
@@ -50,6 +58,7 @@ module.exports = {
   PUBLIC_DIR,
   TARGETS_FILE,
   SCRIPTS_FILE,
+  WORKFLOWS_FILE,
   ensureStorageFiles,
   readJsonSafe,
   writeJsonSafe,
