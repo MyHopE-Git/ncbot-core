@@ -123,17 +123,9 @@
 
           <div class="editor-wrap">
             <div id="editorLineGutter" class="line-gutter">1</div>
-            <textarea id="studioEditor" spellcheck="false" placeholder="# พิมพ์โค้ด Playwright เช่น&#10;console.log(page.url());&#10;await page.mouse.click(300, 200);&#10;await page.waitForTimeout(1000);"></textarea>
+            <textarea id="studioEditor" wrap="off" spellcheck="false" placeholder="# พิมพ์โค้ด Playwright เช่น&#10;console.log(page.url());&#10;await page.mouse.click(300, 200);&#10;await page.waitForTimeout(1000);"></textarea>
           </div>
 
-          <div class="studio-row" style="justify-content:space-between;">
-            <div class="studio-row">
-              <button id="btnTestAll" class="btn-start">ทดสอบสคริปต์</button>
-              <button id="btnTestStep" class="btn-check">ทดสอบทีละบรรทัด</button>
-              <button id="btnTestStop" class="btn-stop" disabled>หยุดทดสอบ</button>
-            </div>
-            <button id="btnClearEditorLineMark" class="btn-chip">ล้างไฮไลต์บรรทัด</button>
-          </div>
         </section>
 
         <section class="studio-panel">
@@ -153,8 +145,8 @@
             <label style="font-size:12px; color:#9fb0c2;">ซูมดู:</label>
             <select id="zoomSelect" style="width:90px; height:28px;">
               <option value="0.5">0.5x</option>
-              <option value="0.75">0.75x</option>
-              <option value="1" selected>1.0x</option>
+              <option value="0.75" selected>0.75x</option>
+              <option value="1">1.0x</option>
               <option value="1.5">1.5x</option>
               <option value="2">2.0x</option>
             </select>
@@ -163,6 +155,12 @@
 
           <div class="canvas-viewport">
             <canvas id="studioStageCanvas" width="460" height="250"></canvas>
+          </div>
+          <div class="studio-row live-test-controls" aria-label="ควบคุมการทดสอบสคริปต์">
+            <button id="btnTestAll" class="btn-start">ทดสอบสคริปต์</button>
+            <button id="btnTestStep" class="btn-check">ทดสอบทีละบรรทัด</button>
+            <button id="btnTestStop" class="btn-stop" disabled>หยุดทดสอบ</button>
+            <button id="btnClearEditorLineMark" class="btn-chip">ล้างไฮไลต์บรรทัด</button>
           </div>
 
           <div id="coordPanel" class="studio-row" style="justify-content:space-between;">

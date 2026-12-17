@@ -71,6 +71,7 @@ function checkTcpPortOpen(host, port, timeoutMs = 1200) {
 
 function createScriptStudioRouter({ onLog }) {
   const router = express.Router();
+  const activeTestRuns = new Map();
   const log = (target, message, level = 'info') => {
     if (typeof onLog === 'function') onLog(target, message, level);
   };
@@ -492,26 +493,58 @@ function createScriptStudioRouter({ onLog }) {
     return res.status(400).json({ ok: false, error: result.error || 'คำสั่งทดสอบไม่สำเร็จ' });
   });
 
+  /* หยุดการทดสอบ Playwright ที่กำลังทำงานอยู่ใน Tab 2 */
+  router.post('/test-playwright/stop', (req, res) => {
+    const runId = String(req.body?.runId || '').trim();
+    if (!runId) {
+      return res.status(400).json({ ok: false, error: 'ไม่พบ runId สำหรับหยุดการทดสอบ' });
+    }
+    const activeRun = activeTestRuns.get(runId);
+    if (!activeRun) {
+      return res.json({ ok: true, stopped: false, message: 'งานนี้หยุดหรือจบไปแล้ว' });
+    }
+    activeRun.controller.abort();
+    log(activeRun.targetKey, '[PW] ได้รับคำสั่งหยุดจากผู้ใช้', 'warn');
+    return res.json({ ok: true, stopped: true });
+  });
+
   /* รันสคริปต์ Playwright จริงบน Port เป้าหมายที่เลือกใน Tab 2 */
   router.post('/test-playwright', async (req, res) => {
-    const { targetKey, code, timeoutMs } = req.body || {};
+    const { runId: rawRunId, targetKey, code, timeoutMs } = req.body || {};
+    const runId = String(rawRunId || '').trim();
     const target = findTargetByKey(targetKey);
 
     if (!target) {
-      return res.status(404).json({ error: `ไม่พบ Port "${targetKey}" ในระบบ` });
+      return res.status(404).json({ ok: false, error: `ไม่พบ Port "${targetKey}" ในระบบ` });
+    }
+    if (!runId) {
+      return res.status(400).json({ ok: false, error: 'ไม่พบ runId ของการทดสอบ' });
+    }
+    if (activeTestRuns.has(runId)) {
+      return res.status(409).json({ ok: false, error: 'runId นี้กำลังทำงานอยู่แล้ว' });
     }
 
-    const result = await runPlaywrightScript({
-      target,
-      code,
-      timeoutMs: Number(timeoutMs) || 30000,
-      onLog: log
-    });
+    const controller = new AbortController();
+    activeTestRuns.set(runId, { controller, targetKey });
+    try {
+      const result = await runPlaywrightScript({
+        target,
+        code,
+        timeoutMs: Number(timeoutMs) || 30000,
+        onLog: log,
+        signal: controller.signal
+      });
 
-    if (!result.ok) {
-      return res.status(400).json(result);
+      if (controller.signal.aborted) {
+        return res.status(200).json({ ok: false, cancelled: true, error: 'ผู้ใช้สั่งหยุดการทำงาน' });
+      }
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      return res.json(result);
+    } finally {
+      activeTestRuns.delete(runId);
     }
-    return res.json(result);
   });
 
   return router;

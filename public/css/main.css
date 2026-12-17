@@ -496,3 +496,73 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
   .workflow-save-row { align-items: stretch; flex-direction: column; }
   .workflow-save-row button { width: 100%; }
 }
+
+/* Tab 2 editor: fixed viewport; keep the log panel in place for long scripts. */
+#page-2 .studio-grid {
+  align-items: stretch;
+}
+#page-2 .studio-grid > .studio-panel {
+  min-width: 0;
+}
+#page-2 .editor-wrap {
+  height: 360px;
+  min-height: 0;
+  max-height: 360px;
+  overflow: hidden;
+  align-items: stretch;
+}
+#page-2 #studioEditor {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  resize: none;
+  padding: 10px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+#page-2 .line-gutter {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 10px 4px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+}
+#page-2 .line-num {
+  display: block;
+  height: 18px;
+  min-height: 18px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+#page-2 .live-test-controls {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+#page-2 .live-test-controls button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+@media (max-width: 680px) {
+  #page-2 .live-test-controls {
+    flex-wrap: wrap;
+  }
+  #page-2 .live-test-controls button {
+    flex: 1 1 calc(50% - 6px);
+  }
+}

@@ -59,6 +59,7 @@
   let draggedScriptName = '';
   let isTesting = false;
   let stopTestRequested = false;
+  let activeTestRunId = null;
   let activeLineNum = null;
 
   let isPortReady = false;
@@ -67,7 +68,7 @@
   let isGalleryCollapsed = false;
 
   let toolMode = 'coord'; // 'coord' | 'crop'
-  let zoomScale = 1.0;
+  let zoomScale = 0.75;
   let pickedImgCoord = null;
   let pickedPwCoord = null;
   let cropRect = null;
@@ -190,19 +191,71 @@
       html += `<div class="${cls}">${i}</div>`;
     }
     gutterEl.innerHTML = html;
+    syncEditorGutterScroll();
+  }
+
+  function syncEditorGutterScroll() {
+    if (!editorEl || !gutterEl) return;
+    gutterEl.scrollTop = editorEl.scrollTop;
+  }
+
+  function collectScrollSnapshot(el) {
+    const items = [];
+    let cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (typeof cur.scrollTop === 'number') {
+        items.push({ el: cur, top: cur.scrollTop, left: cur.scrollLeft || 0 });
+      }
+      cur = cur.parentElement;
+    }
+    const docEl = document.scrollingElement || document.documentElement;
+    if (docEl) {
+      items.push({ el: docEl, top: docEl.scrollTop, left: docEl.scrollLeft || 0 });
+    }
+    return items;
+  }
+
+  function applyScrollSnapshot(items) {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!item || !item.el) continue;
+      item.el.scrollTop = item.top;
+      item.el.scrollLeft = item.left;
+    }
   }
 
   function insertAtCursor(textToInsert) {
     if (!editorEl) return;
+    const prevEditorTop = editorEl.scrollTop;
+    const prevEditorLeft = editorEl.scrollLeft;
+    const snap = collectScrollSnapshot(editorEl);
+
     const start = editorEl.selectionStart ?? editorEl.value.length;
     const end = editorEl.selectionEnd ?? editorEl.value.length;
     const before = editorEl.value.slice(0, start);
     const after = editorEl.value.slice(end);
     editorEl.value = before + textToInsert + after;
     const nextPos = start + textToInsert.length;
-    editorEl.focus();
+
+    try {
+      editorEl.focus({ preventScroll: true });
+    } catch {
+      editorEl.focus();
+    }
     editorEl.setSelectionRange(nextPos, nextPos);
+    editorEl.scrollTop = prevEditorTop;
+    editorEl.scrollLeft = prevEditorLeft;
     renderLineGutter();
+    editorEl.scrollTop = prevEditorTop;
+    editorEl.scrollLeft = prevEditorLeft;
+    applyScrollSnapshot(snap);
+
+    requestAnimationFrame(() => {
+      editorEl.scrollTop = prevEditorTop;
+      editorEl.scrollLeft = prevEditorLeft;
+      applyScrollSnapshot(snap);
+      syncEditorGutterScroll();
+    });
   }
 
   async function persistScriptOrder(orderedNames) {
@@ -322,16 +375,21 @@
       const res = await fetch('/api/script-studio/scripts', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'โหลดสคริปต์ไม่สำเร็จ');
-      scriptsMap = data.scripts && typeof data.scripts === 'object' ? data.scripts : {};
+      const rawScripts = data.scripts && typeof data.scripts === 'object' ? data.scripts : {};
+      scriptsMap = rawScripts;
 
+      const names = Object.keys(scriptsMap);
       if (!currentScriptName || !Object.prototype.hasOwnProperty.call(scriptsMap, currentScriptName)) {
-        currentScriptName = Object.keys(scriptsMap)[0] || '';
+        currentScriptName = names[0] || '';
       }
       const nameInput = document.getElementById('scriptNameInput');
       if (currentScriptName && nameInput) {
-        nameInput.value = currentScriptName;
+        if (!nameInput.value.trim() || !editorEl?.dataset.dirty) {
+          nameInput.value = currentScriptName;
+        }
         if (editorEl && !editorEl.dataset.dirty) {
-          editorEl.value = (scriptsMap[currentScriptName] || []).join('\n');
+          const lines = Array.isArray(scriptsMap[currentScriptName]) ? scriptsMap[currentScriptName] : [];
+          editorEl.value = lines.join('\n');
         }
       }
       renderScriptList();
@@ -387,11 +445,17 @@
         return;
       }
 
-      currentScriptName = data.name;
-      scriptsMap = data.scripts || scriptsMap;
+      currentScriptName = data.name || newName;
+      if (data.scripts && typeof data.scripts === 'object') {
+        scriptsMap = data.scripts;
+      } else {
+        scriptsMap[currentScriptName] = lines;
+      }
       if (editorEl) delete editorEl.dataset.dirty;
       renderScriptList();
-      await Core.syncFromServer();
+      try {
+        await Core.syncFromServer();
+      } catch (_) {}
     } catch (err) {
       Core.appendLog({ target: 'SCRIPT', level: 'error', message: `บันทึกสคริปต์ผิดพลาด: ${err.message}` });
     }
@@ -415,7 +479,11 @@
         Core.appendLog({ target: 'SCRIPT', level: 'error', message: data.error || 'ลบสคริปต์ไม่สำเร็จ' });
         return;
       }
-      scriptsMap = data.scripts || {};
+      if (data.scripts && typeof data.scripts === 'object') {
+        scriptsMap = data.scripts;
+      } else {
+        delete scriptsMap[targetName];
+      }
       currentScriptName = Object.keys(scriptsMap)[0] || '';
       const nameInput = document.getElementById('scriptNameInput');
       if (nameInput) nameInput.value = currentScriptName;
@@ -424,7 +492,9 @@
         delete editorEl.dataset.dirty;
       }
       renderScriptList();
-      await Core.syncFromServer();
+      try {
+        await Core.syncFromServer();
+      } catch (_) {}
     } catch (err) {
       Core.appendLog({ target: 'SCRIPT', level: 'error', message: `ลบสคริปต์ผิดพลาด: ${err.message}` });
     }
@@ -513,26 +583,39 @@
       return false;
     }
 
+    const runId = `tab2-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    activeTestRunId = runId;
     Core.appendLog({ target: key, level: 'info', message: `ส่งสคริปต์ Playwright (${modeLabel}) ไปยัง ${key}...` });
     try {
       const res = await fetch('/api/script-studio/test-playwright', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          runId,
           targetKey: key,
           code: cleanCode,
           timeoutMs: 30000
         })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        Core.appendLog({ target: key, level: 'error', message: data.error || 'รัน Playwright ไม่สำเร็จ' });
+        if (data.cancelled || stopTestRequested) {
+          Core.appendLog({ target: key, level: 'warn', message: 'หยุดการทดสอบแล้ว' });
+        } else {
+          Core.appendLog({ target: key, level: 'error', message: data.error || 'รัน Playwright ไม่สำเร็จ' });
+        }
         return false;
       }
       return true;
     } catch (err) {
-      Core.appendLog({ target: key, level: 'error', message: `เชื่อมต่อ API ทดสอบ Playwright พลาด: ${err.message}` });
+      if (stopTestRequested) {
+        Core.appendLog({ target: key, level: 'warn', message: 'หยุดการทดสอบแล้ว' });
+      } else {
+        Core.appendLog({ target: key, level: 'error', message: `เชื่อมต่อ API ทดสอบ Playwright พลาด: ${err.message}` });
+      }
       return false;
+    } finally {
+      if (activeTestRunId === runId) activeTestRunId = null;
     }
   }
 
@@ -559,6 +642,7 @@
     activeLineNum = lineNum;
     renderLineGutter();
 
+    stopTestRequested = false;
     setTestUiState(true);
     try {
       await executePlaywrightCode(singleLine, `LINE ${lineNum}`);
@@ -943,6 +1027,12 @@
   }
 
   function init() {
+    const zoomSelect = document.getElementById('zoomSelect');
+    if (zoomSelect) {
+      zoomSelect.value = '0.75';
+      zoomScale = 0.75;
+    }
+
     Core.onStateChange(() => {
       renderPortOptions();
     });
@@ -960,6 +1050,7 @@
     });
     editorEl?.addEventListener('click', renderLineGutter);
     editorEl?.addEventListener('keyup', renderLineGutter);
+    editorEl?.addEventListener('scroll', syncEditorGutterScroll, { passive: true });
 
     document.getElementById('btnNewScript')?.addEventListener('click', () => {
       const idx = Object.keys(scriptsMap).length + 1;
@@ -1000,8 +1091,26 @@
 
     document.getElementById('btnTestAll')?.addEventListener('click', runAllTestLines);
     document.getElementById('btnTestStep')?.addEventListener('click', runNextStepLine);
-    document.getElementById('btnTestStop')?.addEventListener('click', () => {
+    document.getElementById('btnTestStop')?.addEventListener('click', async () => {
       stopTestRequested = true;
+      const runId = activeTestRunId;
+      if (!runId) return;
+      const btnStop = document.getElementById('btnTestStop');
+      if (btnStop) btnStop.disabled = true;
+      Core.appendLog({ target: getSelectedTargetKey() || 'PW-TEST', level: 'warn', message: 'กำลังส่งคำสั่งหยุดสคริปต์ทันที...' });
+      try {
+        const res = await fetch('/api/script-studio/test-playwright/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ runId })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          Core.appendLog({ target: getSelectedTargetKey() || 'PW-TEST', level: 'error', message: data.error || 'ส่งคำสั่งหยุดไม่สำเร็จ' });
+        }
+      } catch (err) {
+        Core.appendLog({ target: getSelectedTargetKey() || 'PW-TEST', level: 'error', message: `ส่งคำสั่งหยุดไม่สำเร็จ: ${err.message}` });
+      }
     });
     document.getElementById('btnClearEditorLineMark')?.addEventListener('click', () => {
       activeLineNum = null;
@@ -1072,7 +1181,26 @@
     renderStageCanvas();
     updateLiveButtonUi();
     setToolMode('coord');
+    loadScripts();
   }
+
+  function installActiveTabWatcher() {
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('[data-tab], [data-tab-target], [data-target], [role="tab"]') : null;
+      if (!btn) return;
+      const tabVal = String(btn.getAttribute('data-tab') || btn.getAttribute('data-tab-target') || btn.getAttribute('data-target') || '').trim();
+      if (tabVal === '2' || tabVal === 'tab2') {
+        setTimeout(() => {
+          renderPortOptions();
+          refreshSelectedPortStatus();
+          loadScripts();
+          loadGallery();
+        }, 0);
+      }
+    }, true);
+  }
+
+  installActiveTabWatcher();
 
   Core.registerTab('2', {
     init,

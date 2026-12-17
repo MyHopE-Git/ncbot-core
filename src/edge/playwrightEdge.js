@@ -66,10 +66,24 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
 
   try {
     logFn(`[PW] กำลังเชื่อมต่อ CDP ที่ ${endpoint}...`, 'info');
-    browser = await chromium.connectOverCDP(endpoint, { timeout: 8000 });
-    const { context, page } = await resolveNightcampPage(browser);
+    const connectPromise = chromium.connectOverCDP(endpoint, { timeout: 8000 });
+    // หากผู้ใช้กดยกเลิกระหว่างกำลังเชื่อมต่อ ให้ปิด connection ที่อาจเปิดสำเร็จภายหลังด้วย
+    connectPromise.then((connectedBrowser) => {
+      if (signal?.aborted) {
+        connectedBrowser.close().catch(() => {});
+      }
+    }).catch(() => {});
+    browser = await Promise.race([connectPromise, cancellationPromise]);
 
-    const title = await page.title().catch(() => '');
+    const { context, page } = await Promise.race([
+      resolveNightcampPage(browser),
+      cancellationPromise
+    ]);
+
+    const title = await Promise.race([
+      page.title().catch(() => ''),
+      cancellationPromise
+    ]);
     const url = page.url() || '';
     logFn(`[PW] เชื่อมต่อสำเร็จ (${targetKey}) | ${title} | ${url}`, 'success');
 
