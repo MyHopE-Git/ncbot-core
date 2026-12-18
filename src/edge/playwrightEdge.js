@@ -1,6 +1,8 @@
 const vm = require('vm');
 const { chromium } = require('playwright');
 const { normalizeHost } = require('../utils/storage');
+const { readGameWeight } = require('./gameWeightReader');
+const { compileWorkflowScript } = require('../runner/workflowScript');
 
 async function resolveNightcampPage(browser) {
   const contexts = browser.contexts();
@@ -16,7 +18,7 @@ async function resolveNightcampPage(browser) {
   return { context, page };
 }
 
-async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, signal }) {
+async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, signal, compileWorkflowDsl = false }) {
   if (!target || !target.host || !target.port) {
     return { ok: false, error: 'ไม่ได้ระบุ Port เป้าหมาย (host/port)' };
   }
@@ -25,7 +27,7 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
   const port = Number(target.port);
   const targetKey = `${host}:${port}`;
   const endpoint = `http://${host}:${port}`;
-  const scriptCode = String(code || '').trim();
+  let scriptCode = String(code || '').trim();
 
   if (!scriptCode) {
     return { ok: false, error: 'สคริปต์ว่างเปล่า' };
@@ -65,6 +67,10 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
   };
 
   try {
+    if (compileWorkflowDsl) {
+      scriptCode = compileWorkflowScript(scriptCode);
+    }
+
     logFn(`[PW] กำลังเชื่อมต่อ CDP ที่ ${endpoint}...`, 'info');
     const connectPromise = chromium.connectOverCDP(endpoint, { timeout: 8000 });
     // หากผู้ใช้กดยกเลิกระหว่างกำลังเชื่อมต่อ ให้ปิด connection ที่อาจเปิดสำเร็จภายหลังด้วย
@@ -113,6 +119,25 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       activeTimers.delete(id);
     };
 
+    const checkwt = async () => {
+      const weight = await readGameWeight(page, { attempts: 3, retryDelayMs: 250 });
+      if (!weight) {
+        throw new Error('checkwt: อ่านค่าน้ำหนักไม่สำเร็จ (ไม่พบข้อความน้ำหนักใน DOM/Canvas หรือข้อมูลเก่าเกิน 10 วินาที)');
+      }
+      const currentText = Number.isFinite(weight.current) && Number.isFinite(weight.max)
+        ? ` | ${weight.current.toLocaleString('en-US')}/${weight.max.toLocaleString('en-US')}`
+        : '';
+      logFn(`[checkwt] น้ำหนัก ${weight.percent}%${currentText} | source=${weight.source}`, 'success');
+      return weight.percent;
+    };
+
+    const ncbotControl = (action) => {
+      const error = new Error(`Workflow control: ${action}`);
+      error.name = 'NcbotWorkflowControl';
+      error.__ncbotWorkflowControl = action;
+      return error;
+    };
+
     const sandbox = {
       console: {
         log: (...args) => logFn(args.map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '), 'info'),
@@ -126,6 +151,8 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       page,
       target: { ...target, host, port, targetKey, endpoint },
       createCdp,
+      checkwt,
+      __ncbotControl: ncbotControl,
       setTimeout: trackedSetTimeout,
       clearTimeout: trackedClearTimer,
       setInterval: trackedSetInterval,
@@ -162,6 +189,10 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
     logFn(`[PW] รันสคริปต์บน ${targetKey} เสร็จสิ้น`, 'success');
     return { ok: true, result };
   } catch (err) {
+    if (err && (err.__ncbotWorkflowControl === 'break' || err.__ncbotWorkflowControl === 'next')) {
+      logFn(`[Workflow DSL] จบการทดสอบสคริปด้วยคำสั่ง ${err.__ncbotWorkflowControl}`, 'warn');
+      return { ok: true, control: err.__ncbotWorkflowControl };
+    }
     logFn(`[PW] ผิดพลาดบน ${targetKey}: ${err.message}`, 'error');
     return { ok: false, error: err.message };
   } finally {

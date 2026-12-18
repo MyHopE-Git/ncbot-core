@@ -9,6 +9,10 @@
 <body>
   <header class="topbar">
     <div class="brand">NCBot Edge Controller</div>
+    <div id="workflowTopStatus" class="workflow-top-status idle" role="status" aria-live="polite" title="สถานะ Workflow">
+      <span class="workflow-top-status-dot"></span>
+      <span id="workflowTopStatusText">ใช้งาน: หยุด</span>
+    </div>
     <div class="global-actions">
       <span id="globalStatusBadge" class="badge">Stopped</span>
       <select id="globalScriptSelect" title="เลือกสคริปต์หลัก"></select>
@@ -125,6 +129,25 @@
             <div id="editorLineGutter" class="line-gutter">1</div>
             <textarea id="studioEditor" wrap="off" spellcheck="false" placeholder="# พิมพ์โค้ด Playwright เช่น&#10;console.log(page.url());&#10;await page.mouse.click(300, 200);&#10;await page.waitForTimeout(1000);"></textarea>
           </div>
+
+          <details class="workflow-dsl-help">
+            <summary>คำสั่ง Workflow สำหรับ Tab 3 (คลิกเพื่อดูตัวอย่าง)</summary>
+            <div class="workflow-dsl-content">
+              <div><code>break</code> จบกลุ่มปัจจุบันทันที แล้วไปกลุ่มถัดไป</div>
+              <div><code>next</code> จบ Script ปัจจุบัน แล้วไป Step ถัดไปในกลุ่มเดิม</div>
+              <div><code>goto 1</code> กระโดดไปยัง Label <code>:1</code> ภายใน Script เดียวกัน</div>
+              <div><code>x = checkwt</code> อ่านเปอร์เซ็นต์น้ำหนักในเกมเก็บไว้ในตัวแปร <code>x</code></div>
+              <div><code>if x &gt; 80</code> / <code>else</code> / <code>end if</code> ใช้เงื่อนไขแบบย่อได้</div>
+              <pre>x = checkwt
+if x &gt; 80
+    log น้ำหนักเกิน 80% ไป Step ถัดไป
+    next
+else
+    break
+end if</pre>
+              <div class="workflow-dsl-note">คำสั่งเหล่านี้ทำงานเมื่อกด Start Workflow ใน Tab 3 และทดสอบได้ด้วยปุ่มทดสอบสคริปต์ใน Tab 2 ส่วน checkwt คืนค่าเป็นตัวเลขเปอร์เซ็นต์ หากอ่านน้ำหนักไม่พบ ระบบจะแจ้ง Error แทนการเดาค่า · ใช้ break แบบไม่มี ; สำหรับ Workflow และ break; สำหรับ JavaScript loop</div>
+            </div>
+          </details>
 
         </section>
 

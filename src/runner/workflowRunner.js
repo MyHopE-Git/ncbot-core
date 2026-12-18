@@ -1,14 +1,74 @@
-const { runPlaywrightScript } = require('../edge/playwrightEdge');
 const { normalizeHost } = require('../utils/storage');
+const { compileWorkflowScript } = require('./workflowScript');
+
+function buildGroupCode(group, scripts, log = () => {}) {
+  const blocks = [];
+  const names = Array.isArray(group.steps) ? group.steps : [];
+
+  for (let index = 0; index < names.length; index += 1) {
+    const scriptName = String(names[index] || '').trim();
+    if (!scriptName) continue;
+
+    const lines = scripts[scriptName];
+    if (!Array.isArray(lines)) {
+      log(group.targetKey, `[Workflow] ไม่พบสคริปต์ "${scriptName}" ในคลัง Tab 2 ข้าม Step นี้`, 'error');
+      continue;
+    }
+
+    // รองรับบรรทัดคอมเมนต์แบบ # ที่ใช้ใน Script Studio เดิม
+    const sourceCode = lines
+      .map((line) => String(line ?? ''))
+      .map((line) => line.trim().startsWith('#') ? '' : line)
+      .join('\n')
+      .trim();
+
+    if (!sourceCode) {
+      log(group.targetKey, `[Workflow] สคริปต์ "${scriptName}" ไม่มีคำสั่ง ข้าม Step นี้`, 'warn');
+      continue;
+    }
+
+    // Compile only the Workflow DSL lines. Ordinary Playwright JavaScript is
+    // passed through unchanged and remains inside this script's own scope.
+    const code = compileWorkflowScript(sourceCode);
+    const startMessage = `[Workflow] Step ${index + 1}/${names.length}: ${scriptName}`;
+    const doneMessage = `[Workflow] Step ${index + 1}/${names.length} เสร็จ: ${scriptName}`;
+    const nextMessage = `[Workflow] NEXT: จบสคริปต์ "${scriptName}" แล้วไป Step ถัดไป`;
+    const breakMessage = `[Workflow] BREAK: จบกลุ่ม "${group.name}" แล้วไปกลุ่มถัดไป`;
+
+    blocks.push([
+      `console.log(${JSON.stringify(startMessage)});`,
+      'try {',
+      '  await (async () => {',
+      code,
+      '  })();',
+      `  console.log(${JSON.stringify(doneMessage)});`,
+      '} catch (__ncbotStepError) {',
+      "  if (__ncbotStepError && __ncbotStepError.__ncbotWorkflowControl === 'next') {",
+      `    console.log(${JSON.stringify(nextMessage)});`,
+      "  } else if (__ncbotStepError && __ncbotStepError.__ncbotWorkflowControl === 'break') {",
+      `    console.log(${JSON.stringify(breakMessage)});`,
+      '    return;',
+      '  } else {',
+      '    throw __ncbotStepError;',
+      '  }',
+      '}'
+    ].join('\n'));
+  }
+
+  return blocks.join('\n\n');
+}
 
 function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onStatusChange }) {
+  const { runPlaywrightScript } = require('../edge/playwrightEdge');
   let activeRun = null;
   let lastStatus = {
     running: false,
     phase: 'idle',
     cycle: 0,
     currentGroup: null,
-    startedAt: null
+    startedAt: null,
+    nextRunAt: null,
+    nextRunInSeconds: null
   };
 
   function log(targetKey, message, level = 'info') {
@@ -42,45 +102,6 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
     });
   }
 
-  function buildGroupCode(group, scripts) {
-    const blocks = [];
-    const names = Array.isArray(group.steps) ? group.steps : [];
-
-    for (let index = 0; index < names.length; index += 1) {
-      const scriptName = String(names[index] || '').trim();
-      if (!scriptName) continue;
-
-      const lines = scripts[scriptName];
-      if (!Array.isArray(lines)) {
-        log(group.targetKey, `[Workflow] ไม่พบสคริปต์ "${scriptName}" ในคลัง Tab 2 ข้าม Step นี้`, 'error');
-        continue;
-      }
-
-      // รองรับบรรทัดคอมเมนต์แบบ # ที่ใช้ใน Script Studio เดิม
-      const code = lines
-        .map((line) => String(line ?? ''))
-        .map((line) => line.trim().startsWith('#') ? '' : line)
-        .join('\n')
-        .trim();
-
-      if (!code) {
-        log(group.targetKey, `[Workflow] สคริปต์ "${scriptName}" ไม่มีคำสั่ง ข้าม Step นี้`, 'warn');
-        continue;
-      }
-
-      const startMessage = `[Workflow] Step ${index + 1}/${names.length}: ${scriptName}`;
-      const doneMessage = `[Workflow] Step ${index + 1}/${names.length} เสร็จ: ${scriptName}`;
-      blocks.push([
-        `console.log(${JSON.stringify(startMessage)});`,
-        'await (async () => {',
-        code,
-        '})();',
-        `console.log(${JSON.stringify(doneMessage)});`
-      ].join('\n'));
-    }
-
-    return blocks.join('\n\n');
-  }
 
   async function runGroup(group, runState, cycle, groupIndex, groupCount) {
     const targets = getTargets();
@@ -96,7 +117,13 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
     }
 
     const scripts = getScripts();
-    const code = buildGroupCode(group, scripts);
+    let code;
+    try {
+      code = buildGroupCode(group, scripts, log);
+    } catch (err) {
+      log(group.targetKey, `กลุ่ม "${group.name}" มีคำสั่ง Workflow ไม่ถูกต้อง: ${err.message}`, 'error');
+      return false;
+    }
     if (!code) {
       log(group.targetKey, `ข้ามกลุ่ม "${group.name}": ไม่มี Step ที่รันได้`, 'warn');
       return false;
@@ -146,7 +173,7 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
         }
 
         cycle += 1;
-        publish({ cycle, phase: 'running-cycle', currentGroup: null, currentTarget: null });
+        publish({ cycle, phase: 'running-cycle', currentGroup: null, currentTarget: null, nextRunAt: null, nextRunInSeconds: null });
         log('WORKFLOW', `========== เริ่มรอบที่ ${cycle} (${groups.length} กลุ่ม) ==========`, 'info');
 
         let executedGroups = 0;
@@ -168,7 +195,13 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
         if (settings.repeat === false) break;
 
         const intervalSeconds = Math.max(1, Math.min(86400, Number(settings.intervalSeconds) || 60));
-        publish({ phase: 'waiting', currentGroup: null, currentTarget: null, nextRunInSeconds: intervalSeconds });
+        publish({
+          phase: 'waiting',
+          currentGroup: null,
+          currentTarget: null,
+          nextRunInSeconds: intervalSeconds,
+          nextRunAt: Date.now() + intervalSeconds * 1000
+        });
         log('WORKFLOW', `รอ ${intervalSeconds} วินาทีก่อนเริ่มรอบถัดไป`, 'info');
         await sleepInterruptible(intervalSeconds * 1000, runState);
       }
@@ -184,6 +217,7 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
         groupIndex: 0,
         groupCount: 0,
         nextRunInSeconds: null,
+        nextRunAt: null,
         stoppedAt: Date.now()
       });
       log('WORKFLOW', runState.stopped ? 'ได้รับคำสั่งหยุด Workflow แล้ว' : 'Workflow จบการทำงานแล้ว', 'warn');
@@ -214,7 +248,9 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
       groupIndex: 0,
       groupCount: 0,
       startedAt: Date.now(),
-      stoppedAt: null
+      stoppedAt: null,
+      nextRunAt: null,
+      nextRunInSeconds: null
     });
     log('WORKFLOW', 'เริ่ม Workflow Scheduler', 'success');
     void runLoop(runState);
@@ -237,4 +273,4 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
   return { start, stop, getStatus, isRunning: () => Boolean(activeRun) };
 }
 
-module.exports = { createWorkflowRunner };
+module.exports = { createWorkflowRunner, buildGroupCode };

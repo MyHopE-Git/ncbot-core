@@ -532,7 +532,8 @@ function createScriptStudioRouter({ onLog }) {
         code,
         timeoutMs: Number(timeoutMs) || 30000,
         onLog: log,
-        signal: controller.signal
+        signal: controller.signal,
+        compileWorkflowDsl: true
       });
 
       if (controller.signal.aborted) {

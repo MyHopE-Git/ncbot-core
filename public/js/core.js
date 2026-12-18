@@ -13,6 +13,8 @@ window.NCBotCore = (() => {
   const logBox = document.getElementById('logBox');
   const globalStatusBadge = document.getElementById('globalStatusBadge');
   const globalScriptSelect = document.getElementById('globalScriptSelect');
+  const workflowTopStatus = document.getElementById('workflowTopStatus');
+  const workflowTopStatusText = document.getElementById('workflowTopStatusText');
 
   function nowTime() {
     return new Date().toLocaleTimeString('th-TH', { hour12: false });
@@ -35,7 +37,56 @@ window.NCBotCore = (() => {
     logBox.scrollTop = logBox.scrollHeight;
   }
 
+  function formatWorkflowCountdown(totalSeconds) {
+    const safeSeconds = Math.max(0, Math.ceil(Number(totalSeconds) || 0));
+    const hours = Math.floor(safeSeconds / 3600);
+    const minutes = Math.floor((safeSeconds % 3600) / 60);
+    const seconds = safeSeconds % 60;
+    return hours > 0
+      ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+      : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  function renderWorkflowTopStatus() {
+    if (!workflowTopStatus || !workflowTopStatusText) return;
+    const status = state.workflowStatus || {};
+    workflowTopStatus.classList.remove('active', 'waiting', 'stopping', 'idle');
+
+    if (!status.running) {
+      workflowTopStatus.classList.add('idle');
+      workflowTopStatusText.textContent = 'ใช้งาน: หยุด';
+      workflowTopStatus.title = 'Workflow Scheduler หยุดทำงาน';
+      return;
+    }
+
+    if (status.phase === 'waiting') {
+      const deadline = status.nextRunAt == null ? NaN : Number(status.nextRunAt);
+      const remaining = Number.isFinite(deadline)
+        ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+        : Math.max(0, Number(status.nextRunInSeconds) || 0);
+      const countdown = formatWorkflowCountdown(remaining);
+      workflowTopStatus.classList.add('waiting');
+      workflowTopStatusText.textContent = `พักงาน: ${countdown}`;
+      workflowTopStatus.title = `พักระหว่างรอบ เหลือเวลา ${countdown}`;
+      return;
+    }
+
+    if (status.phase === 'stopping') {
+      workflowTopStatus.classList.add('stopping');
+      workflowTopStatusText.textContent = 'ใช้งาน: กำลังหยุด';
+      workflowTopStatus.title = 'กำลังหยุด Workflow';
+      return;
+    }
+
+    workflowTopStatus.classList.add('active');
+    const cycle = Number(status.cycle) || 1;
+    const group = status.currentGroup ? ` · ${status.currentGroup}` : '';
+    workflowTopStatusText.textContent = `ใช้งาน: รอบ ${cycle}${group}`;
+    workflowTopStatus.title = `Workflow กำลังทำงาน รอบ ${cycle}${group}`;
+  }
+
   function renderGlobalStatus() {
+    renderWorkflowTopStatus();
     if (!globalStatusBadge) return;
     const activeCount = state.targets.filter((t) => t.enabled !== false).length;
     const pausedCount = state.targets.length - activeCount;
@@ -264,6 +315,9 @@ window.NCBotCore = (() => {
   }
 
   initGlobalEvents();
+  renderWorkflowTopStatus();
+  // นับถอยหลังในหน้าเว็บจาก nextRunAt ที่เซิร์ฟเวอร์ส่งมา โดยไม่ต้อง poll เซิร์ฟเวอร์ทุกวินาที
+  window.setInterval(renderWorkflowTopStatus, 1000);
 
   return {
     nowTime,

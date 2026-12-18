@@ -2,7 +2,7 @@
   "version": 1,
   "settings": {
     "repeat": true,
-    "intervalSeconds": 600
+    "intervalSeconds": 60
   },
   "groups": [
     {
@@ -10,6 +10,7 @@
       "name": "9101 test",
       "targetKey": "127.0.0.1:9101",
       "steps": [
+        "นน",
         "ปลุก จอ 2",
         "กลับบ้าน",
         "ขายของ 2",
@@ -17,13 +18,14 @@
         "กด พักจอ"
       ],
       "order": 1,
-      "enabled": false
+      "enabled": true
     },
     {
       "id": "wf-1797529606783-flk3my",
       "name": "9102 test",
       "targetKey": "127.0.0.1:9102",
       "steps": [
+        "นน",
         "ปลุก จอ 2",
         "กลับบ้าน",
         "ขายของ 2",
@@ -31,13 +33,14 @@
         "กด พักจอ"
       ],
       "order": 2,
-      "enabled": false
+      "enabled": true
     },
     {
       "id": "wf-1797528964597-j77brr",
       "name": "9103 test",
       "targetKey": "127.0.0.1:9103",
       "steps": [
+        "นน",
         "ปลุก จอ 2",
         "กลับบ้าน",
         "ขายของ 2",
@@ -45,13 +48,14 @@
         "กด พักจอ"
       ],
       "order": 3,
-      "enabled": false
+      "enabled": true
     },
     {
       "id": "wf-1797529846822-3jqc2t",
       "name": "9104 test",
       "targetKey": "127.0.0.1:9104",
       "steps": [
+        "นน",
         "ปลุก จอ 2",
         "กลับบ้าน",
         "ขายของ 2",
@@ -59,13 +63,14 @@
         "กด พักจอ"
       ],
       "order": 4,
-      "enabled": false
+      "enabled": true
     },
     {
       "id": "wf-1797531721526-tnvuch",
       "name": "9107 test",
       "targetKey": "127.0.0.1:9107",
       "steps": [
+        "นน",
         "ปลุก จอ 2",
         "กลับบ้าน",
         "ขายของ 2",
@@ -73,13 +78,14 @@
         "กด พักจอ"
       ],
       "order": 5,
-      "enabled": false
+      "enabled": true
     },
     {
       "id": "wf-1797531755000-mudqxr",
       "name": "9108 test",
       "targetKey": "127.0.0.1:9108",
       "steps": [
+        "นน",
         "ปลุก จอ 2",
         "กลับบ้าน",
         "ขายของ 2",

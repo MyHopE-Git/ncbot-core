@@ -378,7 +378,17 @@
     if (!running) {
       els.statusText.textContent = 'Scheduler หยุดทำงาน';
     } else if (waiting) {
-      els.statusText.textContent = `จบรอบ ${status.cycle || 0} แล้ว · รอเริ่มรอบถัดไป`;
+      const deadline = status.nextRunAt == null ? NaN : Number(status.nextRunAt);
+      const remaining = Number.isFinite(deadline)
+        ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+        : Math.max(0, Number(status.nextRunInSeconds) || 0);
+      const hours = Math.floor(remaining / 3600);
+      const minutes = Math.floor((remaining % 3600) / 60);
+      const seconds = remaining % 60;
+      const countdown = hours > 0
+        ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+        : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+      els.statusText.textContent = `จบรอบ ${status.cycle || 0} แล้ว · พักงาน: ${countdown}`;
     } else if (status.currentGroup) {
       const progress = status.groupCount ? ` (${status.groupIndex}/${status.groupCount})` : '';
       els.statusText.textContent = `รอบ ${status.cycle || 0} · กำลังทำกลุ่ม: ${status.currentGroup}${progress}`;
@@ -481,6 +491,7 @@
     Core.onStateChange(() => refreshSelectors());
     setDraft(null);
     updateRunStatus();
+    window.setInterval(() => updateRunStatus(), 1000);
   }
 
   Core.registerTab('3', {

@@ -1,0 +1,341 @@
+/**
+ * Workflow Script DSL compiler.
+ *
+ * Commands are intentionally line-based so existing Playwright JavaScript
+ * remains valid. Labels and control commands are local to one saved script.
+ *
+ * Supported commands:
+ *   break                 End the current workflow group.
+ *   next                  End the current script and continue with next Step.
+ *   goto <label>          Jump to a label in this script.
+ *   :<label>              Define a jump label.
+ *   x = checkwt           Read the game's weight percentage into x.
+ *   if x > 80 / else / end if
+ *   if checkwt > 80 / else / end if
+ *   log <message>         Write a message to the application log.
+ */
+
+const LABEL_RE = /^:([a-zA-Z0-9_-]+)$/;
+const GOTO_RE = /^goto\s+([a-zA-Z0-9_-]+)\s*;?$/i;
+const WEIGHT_ASSIGN_RE = /^(?:(const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=\s*checkwt\s*;?$/i;
+const DSL_IF_RE = /^if\s+(.+?)\s*$/i;
+const DSL_COMPARE_RE = /^([A-Za-z_$][\w$]*|checkwt)\s*(>=|<=|==|!=|>|<)\s*(-?(?:\d+(?:\.\d*)?|\.\d+)|true|false|null|[A-Za-z_$][\w$]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/i;
+
+function normalizeLabel(label) {
+  return String(label).toLowerCase();
+}
+
+function parseCondition(rawCondition, lineNumber) {
+  const match = String(rawCondition).match(DSL_COMPARE_RE);
+  if (!match) {
+    throw new Error(
+      `บรรทัด ${lineNumber}: เงื่อนไข if ไม่ถูกต้อง ใช้รูปแบบ เช่น if x > 80 หรือ if checkwt >= 80`
+    );
+  }
+
+  const left = match[1].toLowerCase() === 'checkwt'
+    ? 'await checkwt()'
+    : `__ncbotVars[${JSON.stringify(match[1])}]`;
+  const operator = match[2];
+  let right = match[3];
+  if (/^(true|false|null)$/i.test(right)) right = right.toLowerCase();
+
+  return `(${left} ${operator} ${right})`;
+}
+
+function parseWorkflowScript(source) {
+  const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n');
+  let hasDsl = false;
+
+  function parseBlock(startIndex, options = {}) {
+    const nodes = [];
+    let rawLines = [];
+    let index = startIndex;
+
+    const flushRaw = () => {
+      if (rawLines.length) {
+        nodes.push({ type: 'js', code: rawLines.join('\n') });
+        rawLines = [];
+      }
+    };
+
+    while (index < lines.length) {
+      const originalLine = lines[index];
+      const trimmed = originalLine.trim();
+      const lineNumber = index + 1;
+      const lower = trimmed.toLowerCase();
+
+      if (options.stopAtElse && lower === 'else') {
+        flushRaw();
+        return { nodes, index: index + 1, stoppedBy: 'else' };
+      }
+      if (options.stopAtEndIf && lower === 'end if') {
+        flushRaw();
+        return { nodes, index: index + 1, stoppedBy: 'end if' };
+      }
+
+      // # is already the comment style used in Script Studio.
+      if (!trimmed || trimmed.startsWith('#')) {
+        rawLines.push(trimmed.startsWith('#') ? '' : originalLine);
+        index += 1;
+        continue;
+      }
+
+      const labelMatch = trimmed.match(LABEL_RE);
+      if (labelMatch) {
+        if (options.nested) {
+          throw new Error(`บรรทัด ${lineNumber}: วาง Label ไว้นอก if/else เท่านั้น`);
+        }
+        flushRaw();
+        hasDsl = true;
+        nodes.push({ type: 'label', name: labelMatch[1], lineNumber });
+        index += 1;
+        continue;
+      }
+
+      const gotoMatch = trimmed.match(GOTO_RE);
+      if (gotoMatch) {
+        flushRaw();
+        hasDsl = true;
+        nodes.push({ type: 'goto', name: gotoMatch[1], lineNumber });
+        index += 1;
+        continue;
+      }
+
+      if (/^break$/i.test(trimmed)) {
+        flushRaw();
+        hasDsl = true;
+        nodes.push({ type: 'control', action: 'break', lineNumber });
+        index += 1;
+        continue;
+      }
+
+      if (/^next$/i.test(trimmed)) {
+        flushRaw();
+        hasDsl = true;
+        nodes.push({ type: 'control', action: 'next', lineNumber });
+        index += 1;
+        continue;
+      }
+
+      if (/^log\s+/i.test(trimmed)) {
+        flushRaw();
+        hasDsl = true;
+        nodes.push({
+          type: 'log',
+          message: trimmed.replace(/^log\s+/i, ''),
+          lineNumber
+        });
+        index += 1;
+        continue;
+      }
+
+      if (/^checkwt$/i.test(trimmed)) {
+        flushRaw();
+        hasDsl = true;
+        nodes.push({ type: 'js', code: 'await checkwt();' });
+        index += 1;
+        continue;
+      }
+
+      const weightAssign = trimmed.match(WEIGHT_ASSIGN_RE);
+      if (weightAssign) {
+        flushRaw();
+        hasDsl = true;
+        nodes.push({
+          type: 'js',
+          code: `var ${weightAssign[2]} = await checkwt(); __ncbotVars[${JSON.stringify(weightAssign[2])}] = ${weightAssign[2]};`
+        });
+        index += 1;
+        continue;
+      }
+
+      // DSL if deliberately excludes normal JavaScript `if (...) {`.
+      const ifMatch = trimmed.match(DSL_IF_RE);
+      if (ifMatch && !/^if\s*\(/i.test(trimmed) && !/\{\s*$/.test(trimmed)) {
+        let condition;
+        try {
+          condition = parseCondition(ifMatch[1], lineNumber);
+        } catch (err) {
+          // Only treat it as a DSL condition when its left-hand side looks like
+          // a simple variable or checkwt. Normal JS if statements pass through.
+          if (/^if\s+(?:checkwt|[A-Za-z_$][\w$]*)\b/i.test(trimmed)) {
+            throw err;
+          }
+          rawLines.push(originalLine);
+          index += 1;
+          continue;
+        }
+
+        flushRaw();
+        hasDsl = true;
+        const yesResult = parseBlock(index + 1, {
+          stopAtElse: true,
+          stopAtEndIf: true,
+          nested: true
+        });
+
+        let yesNodes = yesResult.nodes;
+        let noNodes = [];
+        index = yesResult.index;
+
+        if (yesResult.stoppedBy === 'else') {
+          const noResult = parseBlock(index, {
+            stopAtElse: false,
+            stopAtEndIf: true,
+            nested: true
+          });
+          if (noResult.stoppedBy !== 'end if') {
+            throw new Error(`บรรทัด ${lineNumber}: if ขาด end if`);
+          }
+          noNodes = noResult.nodes;
+          index = noResult.index;
+        } else if (yesResult.stoppedBy !== 'end if') {
+          throw new Error(`บรรทัด ${lineNumber}: if ขาด end if`);
+        }
+
+        nodes.push({
+          type: 'if',
+          condition,
+          yes: yesNodes,
+          no: noNodes,
+          lineNumber
+        });
+        continue;
+      }
+
+      // An `else` or `end if` without an active DSL if is ordinary source
+      // text here; the JavaScript parser will report it if it is invalid JS.
+      rawLines.push(originalLine);
+      index += 1;
+    }
+
+    flushRaw();
+    return { nodes, index, stoppedBy: null };
+  }
+
+  const parsed = parseBlock(0);
+  if (parsed.index !== lines.length) {
+    throw new Error('ไม่สามารถอ่านลำดับคำสั่ง Workflow ได้');
+  }
+
+  return { nodes: parsed.nodes, hasDsl };
+}
+
+function emitNodes(nodes, labels) {
+  const output = [];
+
+  for (const node of nodes) {
+    switch (node.type) {
+      case 'js':
+        output.push(node.code);
+        break;
+
+      case 'log':
+        output.push(`console.log(${JSON.stringify(node.message)});`);
+        break;
+
+      case 'goto': {
+        const targetIndex = labels.get(normalizeLabel(node.name));
+        if (targetIndex === undefined) {
+          throw new Error(`บรรทัด ${node.lineNumber}: ไม่พบ Label ":${node.name}" ที่ goto ไปหา`);
+        }
+        output.push(
+          `__ncbotPc = ${targetIndex}; continue __ncbotScriptLoop;`
+        );
+        break;
+      }
+
+      case 'control':
+        output.push(`throw __ncbotControl(${JSON.stringify(node.action)});`);
+        break;
+
+      case 'if':
+        output.push(`if ${node.condition} {`);
+        output.push(emitNodes(node.yes, labels));
+        if (node.no.length) {
+          output.push('} else {');
+          output.push(emitNodes(node.no, labels));
+        }
+        output.push('}');
+        break;
+
+      default:
+        throw new Error(`ชนิดคำสั่ง Workflow ไม่รู้จัก: ${node.type}`);
+    }
+  }
+
+  return output.filter((line) => line !== '').join('\n');
+}
+
+function compileWorkflowScript(source, options = {}) {
+  const parsed = parseWorkflowScript(source);
+  if (!parsed.hasDsl) {
+    return String(source ?? '');
+  }
+
+  const operations = [];
+  const labels = new Map();
+
+  for (const node of parsed.nodes) {
+    if (node.type === 'label') {
+      const key = normalizeLabel(node.name);
+      if (labels.has(key)) {
+        throw new Error(`บรรทัด ${node.lineNumber}: มี Label ":${node.name}" ซ้ำ`);
+      }
+      labels.set(key, operations.length);
+    } else {
+      operations.push(node);
+    }
+  }
+
+  // Validate every goto before the script starts touching the game.
+  function validateNodes(nodes) {
+    for (const node of nodes) {
+      if (node.type === 'goto' && !labels.has(normalizeLabel(node.name))) {
+        throw new Error(`บรรทัด ${node.lineNumber}: ไม่พบ Label ":${node.name}" ที่ goto ไปหา`);
+      }
+      if (node.type === 'if') {
+        validateNodes(node.yes);
+        validateNodes(node.no);
+      }
+    }
+  }
+  validateNodes(parsed.nodes);
+
+  const cases = operations.map((node, index) => {
+    const body = emitNodes([node], labels);
+    return [
+      `case ${index}:`,
+      body,
+      `__ncbotPc = ${index + 1};`,
+      'continue __ncbotScriptLoop;'
+    ].filter(Boolean).join('\n');
+  });
+
+  const maxOperations = Math.max(1000, Math.min(250000, Number(options.maxOperations) || 50000));
+
+  return [
+    '// Compiled Workflow DSL — generated automatically; edit the source script instead.',
+    `const __ncbotLabels = ${JSON.stringify(Object.fromEntries(labels))};`,
+    'const __ncbotVars = Object.create(null);',
+    'let __ncbotPc = 0;',
+    'let __ncbotExecutionCount = 0;',
+    '__ncbotScriptLoop: while (__ncbotPc < ' + operations.length + ') {',
+    `  if (++__ncbotExecutionCount > ${maxOperations}) {`,
+    "    throw new Error('Workflow DSL หยุดเพื่อป้องกัน goto วนไม่สิ้นสุด');",
+    '  }',
+    '  switch (__ncbotPc) {',
+    cases.map((block) => block.split('\n').map((line) => '    ' + line).join('\n')).join('\n'),
+    '    default:',
+    '      __ncbotPc = ' + operations.length + ';',
+    '      break;',
+    '  }',
+    '}'
+  ].join('\n');
+}
+
+module.exports = {
+  parseWorkflowScript,
+  compileWorkflowScript
+};

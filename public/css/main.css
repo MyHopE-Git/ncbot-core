@@ -32,6 +32,39 @@ body {
 }
 .badge.active { background: #184e34; color: #7ee787; }
 .badge.paused { background: #173e66; color: #79c0ff; border: 1px solid #2f6fa8; }
+.workflow-top-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  max-width: min(42vw, 440px);
+  padding: 4px 10px;
+  border: 1px solid #344252;
+  border-radius: 999px;
+  background: #202833;
+  color: #aab8c7;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.workflow-top-status-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #778493;
+}
+.workflow-top-status.active { color: #7ee787; border-color: #28583c; background: #172b20; }
+.workflow-top-status.active .workflow-top-status-dot { background: #3fb950; box-shadow: 0 0 0 3px rgba(63,185,80,.12); }
+.workflow-top-status.waiting { color: #f2cc60; border-color: #5c4a1e; background: #2b2516; }
+.workflow-top-status.waiting .workflow-top-status-dot { background: #d29922; }
+.workflow-top-status.stopping { color: #ffb86b; border-color: #66451f; background: #2b2117; }
+@media (max-width: 680px) {
+  .workflow-top-status { order: 3; max-width: 100%; }
+}
 
 /* แถบแท็บเปลี่ยนหน้า 1 2 3 4 5 */
 .tabs {
@@ -565,4 +598,51 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
   #page-2 .live-test-controls button {
     flex: 1 1 calc(50% - 6px);
   }
+}
+
+/* Workflow DSL help inside Script Studio */
+.workflow-dsl-help {
+  border: 1px solid #2e3846;
+  border-radius: 7px;
+  background: #141a22;
+  color: #c7d2df;
+  font-size: 12px;
+  overflow: hidden;
+}
+.workflow-dsl-help summary {
+  cursor: pointer;
+  padding: 9px 11px;
+  color: #9ecbff;
+  font-weight: bold;
+  user-select: none;
+}
+.workflow-dsl-content {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 11px 11px;
+  line-height: 1.5;
+}
+.workflow-dsl-content code {
+  color: #7ee787;
+  background: #0d1117;
+  border: 1px solid #28313d;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-family: Consolas, monospace;
+}
+.workflow-dsl-content pre {
+  margin: 2px 0;
+  padding: 9px 11px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  background: #0b0e12;
+  border: 1px solid #28313d;
+  border-radius: 6px;
+  color: #e6edf3;
+  font: 12px/1.5 Consolas, monospace;
+}
+.workflow-dsl-note {
+  color: #f2cc60;
+  font-size: 11.5px;
 }
