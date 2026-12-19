@@ -51,6 +51,51 @@
       '} finally {',
       '  await cdp.detach().catch(() => {});',
       '}'
+    ],
+    random_wait: [
+      '# รอแบบสุ่ม 500–1300 ms',
+      'const minWait = 500;',
+      'const maxWait = 1300;',
+      'const waitMs = Math.floor(minWait + Math.random() * (maxWait - minWait));',
+      'await page.waitForTimeout(waitMs);',
+      'console.log(`Waited ${waitMs} ms`);'
+    ],
+    random_click: [
+      '# สุ่มคลิกเพียง 1 ครั้งภายในกรอบ X1,Y1 ถึง X2,Y2',
+      'await randomClick(707, 248, 770, 293);'
+    ],
+    click_burst: [
+      '# คลิกหลายครั้งด้วยจังหวะสุ่ม (กำหนดพิกัดเอง)',
+      'const x = 300;',
+      'const y = 200;',
+      'const count = 5;',
+      'for (let i = 0; i < count; i++) {',
+      '  await page.mouse.click(x, y);',
+      '  await page.waitForTimeout(150 + Math.random() * 250);',
+      '}',
+      'console.log(`Clicked ${count} times`);'
+    ],
+    safe_key_hold: [
+      '# กดปุ่มค้างตามเวลาที่กำหนด และรับประกันปล่อยปุ่ม',
+      'const key = "KeyW";',
+      'const holdMs = 1000;',
+      'await page.keyboard.down(key);',
+      'try {',
+      '  await page.waitForTimeout(holdMs);',
+      '} finally {',
+      '  await page.keyboard.up(key);',
+      '}'
+    ],
+    check_element: [
+      '# ตรวจว่ามี element ก่อนสั่งคลิก (เปลี่ยน selector ให้ตรงหน้าเว็บ)',
+      'const selector = "button";',
+      'const found = await page.locator(selector).count();',
+      'if (found > 0) {',
+      '  console.log(`พบ ${found} element`);',
+      '  await page.locator(selector).first().click();',
+      '} else {',
+      '  console.log("ไม่พบ element");',
+      '}'
     ]
   };
 
@@ -61,6 +106,9 @@
   let stopTestRequested = false;
   let activeTestRunId = null;
   let activeLineNum = null;
+  let stepTestMode = false;
+  let nextStepLineNum = null;
+  const TEST_MOUSE_OVERLAY_KEY = 'ncbot.testMouseOverlay';
 
   let isPortReady = false;
   let portCheckSeq = 0;
@@ -72,6 +120,10 @@
   let pickedImgCoord = null;
   let pickedPwCoord = null;
   let cropRect = null;
+  let clickRectPickMode = false;
+  let clickRectFirstPoint = null;
+  let clickRect = null;
+  let savedExamples = {};
   let dragStartOrig = null;
   let isDraggingCrop = false;
 
@@ -187,11 +239,55 @@
     const count = Math.max(lines.length, 15);
     let html = '';
     for (let i = 1; i <= count; i++) {
-      const cls = activeLineNum === i ? 'line-num is-active' : 'line-num';
-      html += `<div class="${cls}">${i}</div>`;
+      const cls = stepTestMode && activeLineNum === i ? 'line-num is-active' : 'line-num';
+      html += `<div class="${cls}" data-line="${i}" title="เลือกบรรทัด ${i}">${i}</div>`;
     }
     gutterEl.innerHTML = html;
     syncEditorGutterScroll();
+  }
+
+  function getEditorCaretLine() {
+    if (!editorEl) return 1;
+    const cursor = Number.isFinite(editorEl.selectionStart) ? editorEl.selectionStart : 0;
+    return (editorEl.value.slice(0, cursor).match(/\n/g) || []).length + 1;
+  }
+
+  function syncActiveLineFromCursor() {
+    if (!editorEl || !stepTestMode) return;
+    activeLineNum = getEditorCaretLine();
+    nextStepLineNum = activeLineNum;
+    renderLineGutter();
+  }
+
+  function exitStepTestMode() {
+    stepTestMode = false;
+    nextStepLineNum = null;
+    activeLineNum = null;
+    renderLineGutter();
+  }
+
+  function selectEditorLine(lineNumber) {
+    if (!editorEl) return;
+    const lines = (editorEl.value || '').split(/\r?\n/);
+    const line = Math.max(1, Math.min(lines.length, Number(lineNumber) || 1));
+    let offset = 0;
+    for (let i = 0; i < line - 1; i++) offset += lines[i].length + 1;
+    editorEl.focus();
+    editorEl.setSelectionRange(offset, offset);
+    if (stepTestMode) {
+      activeLineNum = line;
+      nextStepLineNum = line;
+    } else {
+      activeLineNum = null;
+    }
+    renderLineGutter();
+    const lineHeight = 18;
+    const topPadding = 10;
+    const targetTop = Math.max(0, (line - 1) * lineHeight);
+    if (targetTop < editorEl.scrollTop || targetTop + lineHeight > editorEl.scrollTop + editorEl.clientHeight) {
+      editorEl.scrollTop = Math.max(0, targetTop - topPadding);
+      syncEditorGutterScroll();
+    }
   }
 
   function syncEditorGutterScroll() {
@@ -319,6 +415,7 @@
       `;
 
       item.addEventListener('click', () => {
+        exitStepTestMode();
         currentScriptName = name;
         if (nameInput) nameInput.value = name;
         const lines = Array.isArray(scriptsMap[name]) ? scriptsMap[name] : [];
@@ -368,6 +465,51 @@
 
       box.appendChild(item);
     });
+  }
+
+  async function loadSavedExamples() {
+    try {
+      const res = await fetch('/api/script-studio/examples', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && data.examples && typeof data.examples === 'object') {
+        savedExamples = data.examples;
+        const select = document.getElementById('templateSelect');
+        if (select) {
+          for (const [name] of Object.entries(savedExamples)) {
+            if ([...select.options].some((option) => option.value === `saved:${name}`)) continue;
+            const option = document.createElement('option');
+            option.value = `saved:${name}`;
+            option.textContent = `ตัวอย่างที่บันทึก: ${name}`;
+            select.appendChild(option);
+          }
+        }
+      }
+    } catch (err) {
+      Core.appendLog({ target: 'SCRIPT', level: 'warn', message: `โหลดสคริปต์ตัวอย่างที่บันทึกไว้ไม่สำเร็จ: ${err.message}` });
+    }
+  }
+
+  async function saveCurrentAsExample() {
+    const name = window.prompt('ตั้งชื่อสคริปต์ตัวอย่าง');
+    if (!name || !name.trim()) return;
+    const cleanName = name.trim();
+    if (Object.prototype.hasOwnProperty.call(savedExamples, cleanName) &&
+        !window.confirm(`มีตัวอย่างชื่อ "${cleanName}" แล้ว ต้องการบันทึกทับหรือไม่?`)) return;
+    try {
+      const res = await fetch('/api/script-studio/examples', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: cleanName, lines: (editorEl?.value || '').split(/\r?\n/) })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'บันทึกตัวอย่างไม่สำเร็จ');
+      savedExamples = data.examples || savedExamples;
+      await loadSavedExamples();
+      const select = document.getElementById('templateSelect');
+      if (select) select.value = `saved:${cleanName}`;
+      Core.appendLog({ target: 'SCRIPT', level: 'success', message: `บันทึก "${cleanName}" ลงรายการสคริปต์ตัวอย่างแล้ว` });
+    } catch (err) {
+      Core.appendLog({ target: 'SCRIPT', level: 'error', message: `บันทึกตัวอย่างผิดพลาด: ${err.message}` });
+    }
   }
 
   async function loadScripts() {
@@ -594,7 +736,8 @@
           runId,
           targetKey: key,
           code: cleanCode,
-          timeoutMs: 30000
+          timeoutMs: 30000,
+          showMouseOverlay: document.getElementById('studioTestMouseOverlay')?.checked !== false
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -621,6 +764,7 @@
 
   async function runAllTestLines() {
     if (isTesting) return;
+    exitStepTestMode();
     stopTestRequested = false;
     setTestUiState(true);
     try {
@@ -631,23 +775,62 @@
     }
   }
 
+  function findNextNonEmptyLine(lines, fromLine) {
+    for (let line = Math.max(1, fromLine); line <= lines.length; line++) {
+      if (String(lines[line - 1] ?? '').trim()) return line;
+    }
+    return null;
+  }
+
   async function runNextStepLine() {
     if (isTesting) return;
     const lines = (editorEl?.value || '').split(/\r?\n/);
     if (!lines.length) return;
 
-    const nextIdx = activeLineNum && activeLineNum < lines.length ? activeLineNum : 0;
-    const lineNum = nextIdx + 1;
-    const singleLine = lines[nextIdx];
+    // กดครั้งแรกเพื่อเข้าโหมด Step; ครั้งถัดไปใช้บรรทัดถัดไปที่ยังมีโค้ด
+    if (!stepTestMode) {
+      stepTestMode = true;
+      nextStepLineNum = getEditorCaretLine();
+    }
+
+    const lineNum = findNextNonEmptyLine(lines, nextStepLineNum || 1);
+    if (lineNum === null) {
+      Core.appendLog({ target: 'PW-TEST', level: 'success', message: 'ไม่มีบรรทัดที่มีโค้ดให้ทดสอบแล้ว' });
+      exitStepTestMode();
+      return;
+    }
+
+    const singleLine = lines[lineNum - 1];
     activeLineNum = lineNum;
+    nextStepLineNum = lineNum;
     renderLineGutter();
 
     stopTestRequested = false;
     setTestUiState(true);
+    let succeeded = false;
     try {
-      await executePlaywrightCode(singleLine, `LINE ${lineNum}`);
+      succeeded = await executePlaywrightCode(singleLine, `LINE ${lineNum}`);
     } finally {
       setTestUiState(false);
+    }
+
+    if (stopTestRequested) {
+      exitStepTestMode();
+      return;
+    }
+    if (succeeded) {
+      const nextLine = findNextNonEmptyLine(lines, lineNum + 1);
+      if (nextLine === null) {
+        Core.appendLog({ target: 'PW-TEST', level: 'success', message: 'ทดสอบครบทุกบรรทัดแล้ว' });
+        exitStepTestMode();
+      } else {
+        nextStepLineNum = nextLine;
+        activeLineNum = nextLine;
+        renderLineGutter();
+      }
+    } else {
+      // หากบรรทัดผิดพลาด ให้คงตำแหน่งเดิมเพื่อแก้แล้วทดสอบซ้ำได้
+      nextStepLineNum = lineNum;
     }
   }
 
@@ -664,12 +847,24 @@
 
   function updateCoordReadout() {
     const readout = document.getElementById('coordReadout');
-    if (!readout) return;
-    if (!pickedPwCoord) {
-      readout.textContent = 'PW พิกัด: X = -, Y = -';
-      return;
+    const rectReadout = document.getElementById('clickRectReadout');
+    if (readout) {
+      readout.textContent = pickedPwCoord
+        ? `PW พิกัด: X = ${pickedPwCoord.x}, Y = ${pickedPwCoord.y}`
+        : 'PW พิกัด: X = -, Y = -';
     }
-    readout.textContent = `PW พิกัด: X = ${pickedPwCoord.x}, Y = ${pickedPwCoord.y}`;
+    if (rectReadout) {
+      if (clickRect) {
+        rectReadout.textContent = `กรอบ Click: X1=${clickRect.pwX1}, Y1=${clickRect.pwY1} | X2=${clickRect.pwX2}, Y2=${clickRect.pwY2}`;
+      } else if (clickRectPickMode && clickRectFirstPoint) {
+        const first = mapImgCoordToPlaywrightViewport(clickRectFirstPoint.x, clickRectFirstPoint.y);
+        rectReadout.textContent = `กรอบ Click: จุดแรก X=${first.x}, Y=${first.y} — เลือกมุมตรงข้าม`;
+      } else if (clickRectPickMode) {
+        rectReadout.textContent = 'กรอบ Click: เลือกมุมแรกบนภาพ Live';
+      } else {
+        rectReadout.textContent = 'กรอบ Click: ยังไม่ได้เลือก';
+      }
+    }
   }
 
   function applyImageDataUrl(dataUrl, viewportInfo, { quiet = false, resetSelection = true, sourceTag = 'PW' } = {}) {
@@ -943,6 +1138,47 @@
       stageCtx.fillStyle = 'rgba(78, 161, 255, 0.16)';
       stageCtx.fillRect(rx, ry, rw, rh);
     }
+    if (clickRectPickMode && clickRectFirstPoint) {
+      // แสดงตำแหน่งมุมแรกทันทีหลังคลิก เพื่อบอกว่าระบบรับจุดแรกแล้ว
+      const fx = clickRectFirstPoint.x * zoomScale;
+      const fy = clickRectFirstPoint.y * zoomScale;
+      stageCtx.save();
+      stageCtx.lineWidth = 3;
+      stageCtx.strokeStyle = '#000000';
+      stageCtx.fillStyle = '#ffbf47';
+      stageCtx.beginPath();
+      stageCtx.arc(fx, fy, 8, 0, Math.PI * 2);
+      stageCtx.fill();
+      stageCtx.stroke();
+      stageCtx.lineWidth = 2;
+      stageCtx.strokeStyle = '#ffffff';
+      stageCtx.beginPath();
+      stageCtx.moveTo(fx - 13, fy);
+      stageCtx.lineTo(fx + 13, fy);
+      stageCtx.moveTo(fx, fy - 13);
+      stageCtx.lineTo(fx, fy + 13);
+      stageCtx.stroke();
+      stageCtx.restore();
+    }
+
+    if (clickRect) {
+      const rx = clickRect.x1 * zoomScale;
+      const ry = clickRect.y1 * zoomScale;
+      const rw = (clickRect.x2 - clickRect.x1) * zoomScale;
+      const rh = (clickRect.y2 - clickRect.y1) * zoomScale;
+      stageCtx.fillStyle = 'rgba(255, 184, 107, 0.12)';
+      stageCtx.fillRect(rx, ry, rw, rh);
+      // เส้นดำด้านนอกช่วยให้กรอบตัดกับพื้นหลังสีอ่อนและสีสว่าง
+      stageCtx.setLineDash([]);
+      stageCtx.strokeStyle = '#000000';
+      stageCtx.lineWidth = 7;
+      stageCtx.strokeRect(rx, ry, rw, rh);
+      stageCtx.strokeStyle = '#ffbf47';
+      stageCtx.lineWidth = 2.5;
+      stageCtx.setLineDash([7, 4]);
+      stageCtx.strokeRect(rx, ry, rw, rh);
+      stageCtx.setLineDash([]);
+    }
   }
 
   function pointerToImageCoord(e) {
@@ -1046,13 +1282,19 @@
 
     editorEl?.addEventListener('input', () => {
       editorEl.dataset.dirty = '1';
-      renderLineGutter();
+      syncActiveLineFromCursor();
     });
-    editorEl?.addEventListener('click', renderLineGutter);
-    editorEl?.addEventListener('keyup', renderLineGutter);
+    editorEl?.addEventListener('click', syncActiveLineFromCursor);
+    editorEl?.addEventListener('keyup', syncActiveLineFromCursor);
+    editorEl?.addEventListener('select', syncActiveLineFromCursor);
     editorEl?.addEventListener('scroll', syncEditorGutterScroll, { passive: true });
+    gutterEl?.addEventListener('click', (event) => {
+      const number = event.target?.closest?.('[data-line]');
+      if (number) selectEditorLine(Number(number.dataset.line));
+    });
 
     document.getElementById('btnNewScript')?.addEventListener('click', () => {
+      exitStepTestMode();
       const idx = Object.keys(scriptsMap).length + 1;
       const suggested = `pw_script_${idx}`;
       currentScriptName = '';
@@ -1069,15 +1311,20 @@
     });
 
     document.getElementById('btnLoadTemplate')?.addEventListener('click', () => {
+      exitStepTestMode();
       const tplKey = document.getElementById('templateSelect')?.value;
-      if (!tplKey || !TEMPLATES[tplKey] || !editorEl) return;
-      editorEl.value = TEMPLATES[tplKey].join('\n');
+      if (!tplKey || !editorEl) return;
+      const savedName = tplKey.startsWith('saved:') ? tplKey.slice(6) : '';
+      const templateLines = savedName ? savedExamples[savedName] : TEMPLATES[tplKey];
+      if (!Array.isArray(templateLines)) return;
+      editorEl.value = templateLines.join('\n');
       editorEl.dataset.dirty = '1';
       renderLineGutter();
       Core.appendLog({ target: 'SCRIPT', level: 'info', message: `โหลดตัวอย่างสคริปต์ Playwright "${tplKey}" แล้ว` });
     });
 
     document.getElementById('btnSaveScript')?.addEventListener('click', () => saveCurrentScript(false));
+    document.getElementById('btnSaveExample')?.addEventListener('click', saveCurrentAsExample);
     document.getElementById('btnDeleteScript')?.addEventListener('click', deleteCurrentScript);
     document.getElementById('btnToggleGallery')?.addEventListener('click', () => setGalleryCollapsed(!isGalleryCollapsed));
     document.getElementById('btnRefreshGallery')?.addEventListener('click', loadGallery);
@@ -1113,8 +1360,7 @@
       }
     });
     document.getElementById('btnClearEditorLineMark')?.addEventListener('click', () => {
-      activeLineNum = null;
-      renderLineGutter();
+      exitStepTestMode();
     });
 
     document.getElementById('btnGrabScreen')?.addEventListener('click', () => {
@@ -1132,6 +1378,26 @@
     stageCanvas?.addEventListener('mousedown', (e) => {
       if (!hasSourceImage) return;
       const pt = pointerToImageCoord(e);
+      if (clickRectPickMode) {
+        if (!clickRectFirstPoint) {
+          clickRectFirstPoint = pt;
+          updateCoordReadout();
+        } else {
+          const a = clickRectFirstPoint;
+          const p1 = mapImgCoordToPlaywrightViewport(a.x, a.y);
+          const p2 = mapImgCoordToPlaywrightViewport(pt.x, pt.y);
+          clickRect = { x1: Math.min(a.x, pt.x), y1: Math.min(a.y, pt.y), x2: Math.max(a.x, pt.x), y2: Math.max(a.y, pt.y), pwX1: Math.min(p1.x,p2.x), pwY1: Math.min(p1.y,p2.y), pwX2: Math.max(p1.x,p2.x), pwY2: Math.max(p1.y,p2.y) };
+          clickRectPickMode = false;
+          clickRectFirstPoint = null;
+          const btn = document.getElementById('btnPickClickRect');
+          if (btn) { btn.textContent = 'เลือกกรอบ Click'; btn.classList.remove('active'); }
+          const sendBtn = document.getElementById('btnInsertRandomRectClick');
+          if (sendBtn) sendBtn.disabled = false;
+          updateCoordReadout();
+        }
+        renderStageCanvas();
+        return;
+      }
       if (toolMode === 'coord') {
         pickedImgCoord = pt;
         pickedPwCoord = mapImgCoordToPlaywrightViewport(pt.x, pt.y);
@@ -1173,15 +1439,50 @@
       if (!pickedPwCoord) return;
       insertAtCursor(`await page.mouse.click(${pickedPwCoord.x}, ${pickedPwCoord.y});\n`);
     });
+    document.getElementById('btnPickClickRect')?.addEventListener('click', () => {
+      if (!hasSourceImage) {
+        Core.appendLog({ target: 'PW-COORD', level: 'warn', message: 'กรุณาดึงภาพหน้าจอหรือเปิดสตรีมสดก่อนเลือกกรอบ Click' });
+        return;
+      }
+      clickRectPickMode = !clickRectPickMode;
+      clickRectFirstPoint = null;
+      if (clickRectPickMode) {
+        clickRect = null;
+        const sendBtn = document.getElementById('btnInsertRandomRectClick');
+        if (sendBtn) sendBtn.disabled = true;
+      }
+      const btn = document.getElementById('btnPickClickRect');
+      if (btn) btn.textContent = clickRectPickMode ? 'คลิก 2 มุมบนภาพ...' : 'เลือกกรอบ Click';
+      updateCoordReadout();
+      renderStageCanvas();
+    });
+    document.getElementById('btnInsertRandomRectClick')?.addEventListener('click', () => {
+      if (!clickRect) return;
+      const { pwX1, pwY1, pwX2, pwY2 } = clickRect;
+      insertAtCursor(`await randomClick(${pwX1}, ${pwY1}, ${pwX2}, ${pwY2});\n`);
+    });
 
     document.getElementById('btnSaveCropPng')?.addEventListener('click', saveCropToPng);
 
+    const testOverlayToggle = document.getElementById('studioTestMouseOverlay');
+    if (testOverlayToggle) {
+      try {
+        const savedOverlayPreference = localStorage.getItem(TEST_MOUSE_OVERLAY_KEY);
+        testOverlayToggle.checked = savedOverlayPreference === null ? true : savedOverlayPreference !== 'false';
+      } catch {}
+      testOverlayToggle.addEventListener('change', () => {
+        try { localStorage.setItem(TEST_MOUSE_OVERLAY_KEY, String(testOverlayToggle.checked)); } catch {}
+      });
+    }
+
     renderPortOptions();
     renderLineGutter();
+    updateCoordReadout();
     renderStageCanvas();
     updateLiveButtonUi();
     setToolMode('coord');
     loadScripts();
+    loadSavedExamples();
   }
 
   function installActiveTabWatcher() {
@@ -1194,6 +1495,7 @@
           renderPortOptions();
           refreshSelectedPortStatus();
           loadScripts();
+          loadSavedExamples();
           loadGallery();
         }, 0);
       }
@@ -1208,6 +1510,7 @@
       renderPortOptions();
       await refreshSelectedPortStatus();
       await loadScripts();
+      await loadSavedExamples();
       await loadGallery();
       renderStageCanvas();
     }

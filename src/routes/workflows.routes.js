@@ -9,7 +9,7 @@ const {
 function defaultWorkflows() {
   return {
     version: 1,
-    settings: { repeat: true, intervalSeconds: 60 },
+    settings: { repeat: true, intervalSeconds: 60, mouseOverlayEnabled: true },
     groups: []
   };
 }
@@ -48,7 +48,8 @@ function normalizeConfig(body) {
       repeat: settings.repeat !== false,
       intervalSeconds: Number.isFinite(intervalSeconds)
         ? Math.max(1, Math.min(86400, Math.floor(intervalSeconds)))
-        : 60
+        : 60,
+      mouseOverlayEnabled: settings.mouseOverlayEnabled !== false
     },
     groups
   };

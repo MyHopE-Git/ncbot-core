@@ -81,6 +81,11 @@
                 <option value="basic_loop">ตัวอย่าง: ปลุกจอ (CDP)</option>
                 <option value="click_find">ตัวอย่าง: เดินด้วย WASD</option>
                 <option value="send_cmd">ตัวอย่าง: คลิกขวาเดินอิงกลางจอ</option>
+                <option value="random_wait">ตัวอย่าง: รอแบบสุ่ม</option>
+                <option value="random_click">ตัวอย่าง: สุ่มคลิก 1 ครั้งในกรอบ</option>
+                <option value="click_burst">ตัวอย่าง: คลิกหลายครั้งแบบสุ่ม</option>
+                <option value="safe_key_hold">ตัวอย่าง: กดปุ่มค้างแบบปลอดภัย</option>
+                <option value="check_element">ตัวอย่าง: ตรวจ element ก่อนคลิก</option>
               </select>
               <button id="btnLoadTemplate" class="btn-chip">ใช้</button>
             </div>
@@ -113,16 +118,30 @@
             <select id="studioPortSelect" style="flex:1; min-width:175px;"></select>
             <input id="scriptNameInput" type="text" placeholder="ชื่อสคริปต์" style="width:140px;" />
             <button id="btnSaveScript" class="btn-add">เซฟ</button>
+            <button id="btnSaveExample" class="btn-chip" title="บันทึกโค้ดปัจจุบันเป็นตัวอย่างในรายการ">เซฟเป็นสคริปต์ตัวอย่าง</button>
             <button id="btnDeleteScript" class="btn-del">ลบ</button>
           </div>
 
           <div class="snippet-bar">
             <span style="font-size:11.5px; color:#9fb0c2;">โค้ดลัด PW:</span>
             <button class="btn-chip" data-snippet="await page.waitForTimeout(1000);">+ wait 1s</button>
+            <button class="btn-chip" data-snippet="await page.waitForTimeout(500 + Math.random() * 800);">+ random wait</button>
             <button class="btn-chip" data-snippet="await page.mouse.click(100, 100);">+ mouse.click</button>
             <button class="btn-chip" data-snippet="await page.mouse.move(100, 100);">+ mouse.move</button>
+            <button class="btn-chip" data-snippet="await page.mouse.dblclick(100, 100);">+ double click</button>
+            <button class="btn-chip" data-snippet="await page.mouse.wheel(0, 500);">+ mouse wheel</button>
+            <button class="btn-chip" data-snippet="await randomClick(100, 100, 200, 200);">+ random click 1x</button>
+            <button class="btn-chip" data-snippet="await page.mouse.down({ button: 'left' });">+ mouse.down</button>
+            <button class="btn-chip" data-snippet="await page.mouse.up({ button: 'left' });">+ mouse.up</button>
             <button class="btn-chip" data-snippet='await page.keyboard.press("KeyW");'>+ key press</button>
+            <button class="btn-chip" data-snippet='await page.keyboard.down("KeyW");'>+ key down</button>
+            <button class="btn-chip" data-snippet='await page.keyboard.up("KeyW");'>+ key up</button>
+            <button class="btn-chip" data-snippet='const title = await page.title();'>+ page.title</button>
+            <button class="btn-chip" data-snippet='const url = page.url();'>+ page.url</button>
+            <button class="btn-chip" data-snippet='await page.locator("selector").click();'>+ locator.click</button>
+            <button class="btn-chip" data-snippet='await page.locator("selector").count();'>+ locator.count</button>
             <button class="btn-chip" data-snippet='console.log("URL:", page.url());'>+ log</button>
+            <button class="btn-chip" data-snippet='if (await page.locator("selector").count()) { /* ทำงานเมื่อพบ */ }'>+ if found</button>
           </div>
 
           <div class="editor-wrap">
@@ -180,6 +199,7 @@ end if</pre>
             <canvas id="studioStageCanvas" width="460" height="250"></canvas>
           </div>
           <div class="studio-row live-test-controls" aria-label="ควบคุมการทดสอบสคริปต์">
+            <label class="test-overlay-toggle"><input id="studioTestMouseOverlay" type="checkbox" checked /> แสดง Mouse Overlay ตอนทดสอบ</label>
             <button id="btnTestAll" class="btn-start">ทดสอบสคริปต์</button>
             <button id="btnTestStep" class="btn-check">ทดสอบทีละบรรทัด</button>
             <button id="btnTestStop" class="btn-stop" disabled>หยุดทดสอบ</button>
@@ -187,10 +207,15 @@ end if</pre>
           </div>
 
           <div id="coordPanel" class="studio-row" style="justify-content:space-between;">
-            <span id="coordReadout" style="font-family:Consolas,monospace; font-size:11.5px; color:#7ee787;">PW พิกัด: X = -, Y = -</span>
+            <div class="coord-readouts">
+              <span id="coordReadout" style="font-family:Consolas,monospace; font-size:11.5px; color:#7ee787;">PW พิกัด: X = -, Y = -</span>
+              <span id="clickRectReadout" style="font-family:Consolas,monospace; font-size:11.5px; color:#ffcf8b;">กรอบ Click: ยังไม่ได้เลือก</span>
+            </div>
             <div class="studio-row">
               <button id="btnInsertCoordMove" class="btn-chip">ส่ง move</button>
               <button id="btnInsertCoordClick" class="btn-start" style="height:26px; font-size:11.5px;">ส่ง click</button>
+              <button id="btnPickClickRect" class="btn-chip" style="height:26px; font-size:11.5px;">เลือกกรอบ Click</button>
+              <button id="btnInsertRandomRectClick" class="btn-start" style="height:26px; font-size:11.5px;" disabled>ส่ง Random Click</button>
             </div>
           </div>
 
@@ -212,6 +237,7 @@ end if</pre>
           <div class="workflow-subtitle">จัดกลุ่มงาน เลือก Port และเรียง Script จาก Tab 2 เพื่อให้ระบบทำงานตามลำดับที่กำหนด</div>
         </div>
         <div class="workflow-run-controls">
+          <label class="workflow-setting overlay-toggle"><input id="workflowMouseOverlay" type="checkbox" checked /> Overlay เมาส์ (Workflow)</label>
           <label class="workflow-setting"><input id="workflowRepeat" type="checkbox" checked /> วนซ้ำ</label>
           <label class="workflow-setting">พักระหว่างรอบ
             <input id="workflowInterval" type="number" min="1" max="86400" value="60" /> วินาที

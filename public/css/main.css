@@ -432,6 +432,8 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
 .workflow-run-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .workflow-setting { display: inline-flex; align-items: center; gap: 6px; color: #b7c5d5; font-size: 12px; }
 .workflow-setting input[type="number"] { width: 76px; }
+.workflow-setting.overlay-toggle { padding: 5px 8px; border: 1px solid #344254; border-radius: 6px; background: #202a36; }
+.workflow-setting.overlay-toggle input, .test-overlay-toggle input { accent-color: #f0a43a; }
 .workflow-grid {
   display: grid;
   grid-template-columns: minmax(260px, 0.78fr) minmax(420px, 1.6fr);
@@ -575,6 +577,10 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
   min-height: 18px;
   line-height: 18px;
   white-space: nowrap;
+  cursor: pointer;
+}
+#page-2 .line-num:hover {
+  background: rgba(126, 231, 135, 0.14);
 }
 #page-2 .live-test-controls {
   display: flex;
@@ -583,6 +589,7 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
   gap: 6px;
   width: 100%;
 }
+#page-2 .test-overlay-toggle { display: inline-flex; align-items: center; gap: 5px; color: #b7c5d5; font-size: 11px; white-space: nowrap; padding: 0 5px; }
 #page-2 .live-test-controls button {
   flex: 1 1 0;
   min-width: 0;
@@ -598,6 +605,7 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
   #page-2 .live-test-controls button {
     flex: 1 1 calc(50% - 6px);
   }
+  #page-2 .test-overlay-toggle { flex: 1 1 100%; }
 }
 
 /* Workflow DSL help inside Script Studio */
@@ -645,4 +653,26 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
 .workflow-dsl-note {
   color: #f2cc60;
   font-size: 11.5px;
+}
+
+/* Tab 2: แยกพิกัด PW และกรอบ Click ไว้ใต้ภาพ ไม่วาดข้อความทับ Live */
+#page-2 .coord-readouts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-width: 240px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#page-2 #coordPanel {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 760px) {
+  #page-2 .coord-readouts {
+    min-width: 100%;
+  }
 }

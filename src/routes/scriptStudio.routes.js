@@ -9,6 +9,7 @@ const {
   CAPTURES_DIR,
   TARGETS_FILE,
   SCRIPTS_FILE,
+  SCRIPT_EXAMPLES_FILE,
   readJsonSafe,
   writeJsonSafe,
   normalizeHost
@@ -101,6 +102,22 @@ function createScriptStudioRouter({ onLog }) {
       log(key, `[PW-STREAM] ปิดสตรีมมิ่ง CDP แล้ว`, 'warn');
     }
   }
+
+  /* ตัวอย่างสคริปต์ที่ผู้ใช้บันทึกเอง แยกจากสคริปต์ใช้งานจริง */
+  router.get('/examples', (req, res) => {
+    res.json({ ok: true, examples: readJsonSafe(SCRIPT_EXAMPLES_FILE, {}) });
+  });
+
+  router.post('/examples', (req, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 100);
+    if (!name) return res.status(400).json({ error: 'กรุณาตั้งชื่อตัวอย่าง' });
+    if (!Array.isArray(req.body?.lines)) return res.status(400).json({ error: 'รูปแบบ lines ต้องเป็น array' });
+    const examples = readJsonSafe(SCRIPT_EXAMPLES_FILE, {});
+    examples[name] = req.body.lines.map((line) => String(line));
+    writeJsonSafe(SCRIPT_EXAMPLES_FILE, examples);
+    log('SCRIPT', `บันทึกสคริปต์ตัวอย่าง "${name}" แล้ว`, 'success');
+    res.json({ ok: true, name, examples });
+  });
 
   /* ดึงรายชื่อสคริปต์ทั้งหมด */
   router.get('/scripts', (req, res) => {
@@ -510,7 +527,7 @@ function createScriptStudioRouter({ onLog }) {
 
   /* รันสคริปต์ Playwright จริงบน Port เป้าหมายที่เลือกใน Tab 2 */
   router.post('/test-playwright', async (req, res) => {
-    const { runId: rawRunId, targetKey, code, timeoutMs } = req.body || {};
+    const { runId: rawRunId, targetKey, code, timeoutMs, showMouseOverlay } = req.body || {};
     const runId = String(rawRunId || '').trim();
     const target = findTargetByKey(targetKey);
 
@@ -533,7 +550,8 @@ function createScriptStudioRouter({ onLog }) {
         timeoutMs: Number(timeoutMs) || 30000,
         onLog: log,
         signal: controller.signal,
-        compileWorkflowDsl: true
+        compileWorkflowDsl: true,
+        showMouseOverlay: showMouseOverlay !== false
       });
 
       if (controller.signal.aborted) {

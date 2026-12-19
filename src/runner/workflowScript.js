@@ -271,7 +271,13 @@ function emitNodes(nodes, labels) {
 function compileWorkflowScript(source, options = {}) {
   const parsed = parseWorkflowScript(source);
   if (!parsed.hasDsl) {
-    return String(source ?? '');
+    // Script Studio ใช้ # เป็นคอมเมนต์เต็มบรรทัด แม้สคริปต์จะไม่มีคำสั่ง Workflow DSL
+    // ต้องตัดออกก่อนส่งเข้า vm เพราะ # ไม่ใช่ไวยากรณ์ JavaScript ทั่วไป
+    return String(source ?? '')
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => line.trimStart().startsWith('#') ? '' : line)
+      .join('\n');
   }
 
   const operations = [];

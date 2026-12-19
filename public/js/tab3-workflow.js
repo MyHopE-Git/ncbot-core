@@ -6,6 +6,7 @@
   const els = {
     repeat: $('workflowRepeat'),
     interval: $('workflowInterval'),
+    mouseOverlay: $('workflowMouseOverlay'),
     groupList: $('workflowGroupList'),
     groupName: $('workflowGroupName'),
     targetSelect: $('workflowTargetSelect'),
@@ -22,7 +23,7 @@
 
   let config = {
     version: 1,
-    settings: { repeat: true, intervalSeconds: 60 },
+    settings: { repeat: true, intervalSeconds: 60, mouseOverlayEnabled: true },
     groups: []
   };
   let draft = null;
@@ -280,11 +281,33 @@
     }
 
     const current = getGroupById(value.id);
-    const nextGroup = {
-      ...value,
-      order: current?.order || (Math.max(0, ...config.groups.map((group) => Number(group.order) || 0)) + 1)
-    };
-    const existingIndex = config.groups.findIndex((group) => group.id === value.id);
+    // ชื่อกลุ่มเป็นตัวระบุการบันทึก: เปลี่ยนชื่อเป็นชื่อใหม่ให้สร้างกลุ่มใหม่
+    // หากชื่อนั้นมีอยู่แล้ว ให้ถามก่อนและเขียนทับกลุ่มที่ใช้ชื่อนั้น
+    const sameName = config.groups.find((group) =>
+      String(group.name || '').trim().toLocaleLowerCase() === value.name.toLocaleLowerCase()
+    );
+    let targetId;
+    let targetOrder;
+
+    if (sameName) {
+      if (sameName.id !== current?.id) {
+        if (!window.confirm(`มีกลุ่มงานชื่อ "${value.name}" อยู่แล้ว\nต้องการบันทึกทับกลุ่มเดิมหรือไม่?`)) {
+          Core.appendLog({ target: 'WORKFLOW', level: 'warn', message: `ยกเลิกการบันทึกทับกลุ่มงาน "${value.name}"` });
+          return false;
+        }
+      }
+      targetId = sameName.id;
+      targetOrder = Number(sameName.order) || 1;
+    } else if (current && current.name === value.name) {
+      targetId = current.id;
+      targetOrder = Number(current.order) || 1;
+    } else {
+      targetId = newId();
+      targetOrder = Math.max(0, ...config.groups.map((group) => Number(group.order) || 0)) + 1;
+    }
+
+    const nextGroup = { ...value, id: targetId, order: targetOrder };
+    const existingIndex = config.groups.findIndex((group) => group.id === targetId);
     if (existingIndex >= 0) config.groups[existingIndex] = nextGroup;
     else config.groups.push(nextGroup);
 
@@ -293,7 +316,7 @@
 
     const saved = await saveConfig({ quiet: true });
     if (!saved) return false;
-    setDraft(getGroupById(value.id));
+    setDraft(getGroupById(targetId));
     if (!quiet) Core.appendLog({ target: 'WORKFLOW', level: 'success', message: `บันทึกกลุ่มงาน "${value.name}" แล้ว` });
     return true;
   }
@@ -302,7 +325,8 @@
     const interval = Number(els.interval.value);
     config.settings = {
       repeat: Boolean(els.repeat.checked),
-      intervalSeconds: Number.isFinite(interval) ? Math.max(1, Math.min(86400, Math.floor(interval))) : 60
+      intervalSeconds: Number.isFinite(interval) ? Math.max(1, Math.min(86400, Math.floor(interval))) : 60,
+      mouseOverlayEnabled: els.mouseOverlay ? Boolean(els.mouseOverlay.checked) : true
     };
     els.interval.value = String(config.settings.intervalSeconds);
     return saveConfig();
@@ -409,7 +433,8 @@
 
     config.settings = {
       repeat: Boolean(els.repeat.checked),
-      intervalSeconds: Math.max(1, Math.min(86400, Number(els.interval.value) || 60))
+      intervalSeconds: Math.max(1, Math.min(86400, Number(els.interval.value) || 60)),
+      mouseOverlayEnabled: els.mouseOverlay ? Boolean(els.mouseOverlay.checked) : true
     };
     if (!(await saveConfig({ quiet: true }))) return;
 
@@ -442,6 +467,7 @@
       config = data.config || config;
       els.repeat.checked = config.settings?.repeat !== false;
       els.interval.value = String(config.settings?.intervalSeconds || 60);
+      if (els.mouseOverlay) els.mouseOverlay.checked = config.settings?.mouseOverlayEnabled !== false;
       renderTargetOptions();
       renderScriptOptions();
       if (draft) {
@@ -485,6 +511,7 @@
     $('btnWorkflowToggleGroup').addEventListener('click', toggleGroup);
     $('btnWorkflowDeleteGroup').addEventListener('click', deleteGroup);
     $('btnSaveWorkflowSettings').addEventListener('click', saveSettings);
+    els.mouseOverlay?.addEventListener('change', saveSettings);
     els.start.addEventListener('click', startWorkflow);
     els.stop.addEventListener('click', stopWorkflow);
 

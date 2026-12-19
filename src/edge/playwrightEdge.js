@@ -3,6 +3,7 @@ const { chromium } = require('playwright');
 const { normalizeHost } = require('../utils/storage');
 const { readGameWeight } = require('./gameWeightReader');
 const { compileWorkflowScript } = require('../runner/workflowScript');
+const { createRandomClick } = require('../runner/playwrightHelpers');
 
 async function resolveNightcampPage(browser) {
   const contexts = browser.contexts();
@@ -18,7 +19,155 @@ async function resolveNightcampPage(browser) {
   return { context, page };
 }
 
-async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, signal, compileWorkflowDsl = false }) {
+// วาดร่องรอยเมาส์เฉพาะบนหน้าเว็บเป้าหมายที่กำลังทดสอบ/ทำงาน
+function installMouseVisualizerInPage() {
+  const existingHost = document.getElementById('__ncbot_mouse_visualizer__');
+  if (window.__ncbotMouseVisualizerCleanup && existingHost) return;
+  existingHost?.remove();
+
+  const host = document.createElement('div');
+  host.id = '__ncbot_mouse_visualizer__';
+  host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;overflow:hidden;';
+  const shadow = host.attachShadow({ mode: 'open' });
+  const style = document.createElement('style');
+  style.textContent = `
+    .mark{position:absolute;left:0;top:0;pointer-events:none;transform:translate(-50%,-50%);font:11px Arial,sans-serif;white-space:nowrap;animation:fadeOut 4s ease-out forwards}
+    .dot{width:4.5px;height:4.5px;border-radius:50%;background:#ff3030;border:1px solid #fff;box-shadow:0 0 0 1.5px #111,0 0 6px #ff3030}
+    .ring{position:relative;width:19px;height:19px;border-radius:50%;border:2px solid #ff3030;background:rgba(255,48,48,.18);box-shadow:0 0 0 1.5px #fff,0 0 0 3px #111,0 0 10px #ff3030;animation:pulse .55s ease-out 2,fadeOut 4s ease-out forwards}
+    .center-dot{position:absolute;left:50%;top:50%;width:10px;height:10px;transform:translate(-50%,-50%);border-radius:50%;background:#ff9800;box-shadow:0 0 0 1px #111,0 0 3px #ff9800}
+    .mark.press .dot,.mark.release .dot{background:#ffbf47}
+    .mark.right .ring{border-color:#ffbf47;box-shadow:0 0 0 1.5px #111,0 0 10px #ffbf47}
+    .tag{position:absolute;left:10px;top:-15px;padding:2px 4px;border:1px solid #111;border-radius:3px;background:rgba(10,12,16,.92);color:#fff;text-shadow:0 1px 1px #000;font:9px Consolas,monospace;box-shadow:0 1px 3px #000}
+    .mark.click .tag{background:rgba(160,20,20,.96);border-color:#fff}
+    .mark.right .tag{background:rgba(120,80,0,.96);border-color:#ffbf47}
+    .cursor{position:absolute;display:none;left:0;top:0;pointer-events:none;transform:translate(-50%,-50%);font:11px Arial,sans-serif;white-space:nowrap}
+    .cursor.visible{display:block}
+    .cursor-dot{width:4px;height:4px;border-radius:50%;background:#ff3030;border:1px solid #fff;box-shadow:0 0 0 1px #111,0 0 5px #ff3030}
+    .cursor-tag{position:absolute;left:8px;top:-14px;padding:2px 4px;border:1px solid #111;border-radius:3px;background:rgba(10,12,16,.92);color:#fff;font:9px Consolas,monospace}
+    @keyframes pulse{0%{transform:scale(.75)}70%{transform:scale(1.35)}100%{transform:scale(1)}}
+    @keyframes fadeOut{0%,68%{opacity:1}100%{opacity:0}}
+  `;
+  shadow.appendChild(style);
+
+  const cursor = document.createElement('div');
+  cursor.className = 'cursor';
+  const cursorDot = document.createElement('div');
+  cursorDot.className = 'cursor-dot';
+  const cursorTag = document.createElement('span');
+  cursorTag.className = 'cursor-tag';
+  cursor.append(cursorDot, cursorTag);
+  shadow.appendChild(cursor);
+  document.documentElement.appendChild(host);
+
+  let cursorHideTimer = null;
+  const formatTime = () => new Date().toLocaleTimeString('th-TH', { hour12: false });
+  const updateCursor = (event) => {
+    const x = Number(event.clientX);
+    const y = Number(event.clientY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    cursor.style.left = `${x}px`;
+    cursor.style.top = `${y}px`;
+    cursorTag.textContent = `MOVE (${Math.round(x)}, ${Math.round(y)}) ${formatTime()}`;
+    cursor.classList.add('visible');
+    if (cursorHideTimer) window.clearTimeout(cursorHideTimer);
+    cursorHideTimer = window.setTimeout(() => cursor.classList.remove('visible'), 2200);
+  };
+
+  const addMark = (event, kind) => {
+    const x = Number(event.clientX);
+    const y = Number(event.clientY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+
+    const mark = document.createElement('div');
+    mark.className = `mark ${kind.toLowerCase()}`;
+    mark.style.left = `${x}px`;
+    mark.style.top = `${y}px`;
+    const point = document.createElement('div');
+    point.className = kind === 'CLICK' || kind === 'RIGHT' ? 'ring' : 'dot';
+    const label = document.createElement('span');
+    label.className = 'tag';
+    label.textContent = `${kind} (${Math.round(x)}, ${Math.round(y)}) ${formatTime()}`;
+    if (kind === 'CLICK' || kind === 'RIGHT') {
+      const centerDot = document.createElement('span');
+      centerDot.className = 'center-dot';
+      point.appendChild(centerDot);
+    }
+    mark.append(point, label);
+    shadow.appendChild(mark);
+
+    while (shadow.querySelectorAll('.mark').length > 14) {
+      shadow.querySelector('.mark')?.remove();
+    }
+    window.setTimeout(() => mark.remove(), 4000);
+  };
+
+  const handlers = {
+    mousemove: (event) => updateCursor(event),
+    mousedown: (event) => addMark(event, 'PRESS'),
+    mouseup: (event) => addMark(event, 'RELEASE'),
+    click: (event) => addMark(event, 'CLICK'),
+    contextmenu: (event) => addMark(event, 'RIGHT'),
+    wheel: (event) => addMark(event, 'WHEEL')
+  };
+  document.addEventListener('mousemove', handlers.mousemove, true);
+  document.addEventListener('mousedown', handlers.mousedown, true);
+  document.addEventListener('mouseup', handlers.mouseup, true);
+  document.addEventListener('click', handlers.click, true);
+  document.addEventListener('contextmenu', handlers.contextmenu, true);
+  document.addEventListener('wheel', handlers.wheel, true);
+
+  window.__ncbotMouseVisualizerCleanup = (keepRecentMarks = false) => {
+    document.removeEventListener('mousemove', handlers.mousemove, true);
+    document.removeEventListener('mousedown', handlers.mousedown, true);
+    document.removeEventListener('mouseup', handlers.mouseup, true);
+    document.removeEventListener('click', handlers.click, true);
+    document.removeEventListener('contextmenu', handlers.contextmenu, true);
+    document.removeEventListener('wheel', handlers.wheel, true);
+    if (cursorHideTimer) window.clearTimeout(cursorHideTimer);
+    cursor.classList.remove('visible');
+    delete window.__ncbotMouseVisualizerCleanup;
+
+    // คงจุดคลิกล่าสุดไว้ให้เห็นหลังทดสอบจบจน Animation จางหาย
+    if (keepRecentMarks && shadow.querySelectorAll('.mark').length) {
+      window.setTimeout(() => host.remove(), 4300);
+    } else {
+      host.remove();
+    }
+  };
+}
+
+function finishMouseVisualizerInPage() {
+  try { window.__ncbotMouseVisualizerCleanup?.(true); } catch {}
+}
+
+function removeMouseVisualizerInPage() {
+  try { window.__ncbotMouseVisualizerCleanup?.(false); } catch {}
+  document.getElementById('__ncbot_mouse_visualizer__')?.remove();
+  delete window.__ncbotMouseVisualizerCleanup;
+}
+
+async function installMouseVisualizer(page) {
+  const installFrame = async (frame) => {
+    if (page.isClosed()) return;
+    await frame.evaluate(installMouseVisualizerInPage).catch(() => {});
+  };
+  const onFrameAttached = (frame) => { installFrame(frame).catch(() => {}); };
+  const onFrameNavigated = (frame) => { installFrame(frame).catch(() => {}); };
+
+  for (const frame of page.frames()) await installFrame(frame);
+  page.on('frameattached', onFrameAttached);
+  page.on('framenavigated', onFrameNavigated);
+
+  return async () => {
+    page.off('frameattached', onFrameAttached);
+    page.off('framenavigated', onFrameNavigated);
+    for (const frame of page.frames()) {
+      await frame.evaluate(finishMouseVisualizerInPage).catch(() => {});
+    }
+  };
+}
+
+async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, signal, compileWorkflowDsl = false, showMouseOverlay = true }) {
   if (!target || !target.host || !target.port) {
     return { ok: false, error: 'ไม่ได้ระบุ Port เป้าหมาย (host/port)' };
   }
@@ -43,6 +192,7 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
   };
 
   let browser = null;
+  let removeMouseOverlay = async () => {};
   const activeCdpSessions = new Set();
   const activeTimers = new Set();
   let abortHandler = null;
@@ -85,6 +235,15 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       resolveNightcampPage(browser),
       cancellationPromise
     ]);
+
+    // Overlay อยู่เฉพาะระหว่างงานนี้ และติดตั้งเฉพาะหน้า/iframe ของ Port เป้าหมาย
+    if (showMouseOverlay !== false) {
+      removeMouseOverlay = await installMouseVisualizer(page);
+    } else {
+      for (const frame of page.frames()) {
+        await frame.evaluate(removeMouseVisualizerInPage).catch(() => {});
+      }
+    }
 
     const title = await Promise.race([
       page.title().catch(() => ''),
@@ -131,6 +290,11 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       return weight.percent;
     };
 
+    // เรียกใช้งานได้สั้น ๆ ด้วย await randomClick(x1, y1, x2, y2)
+    const randomClick = createRandomClick(page, ({ x, y }) => {
+      logFn(`[Random Click] คลิก 1 ครั้งที่ X=${x}, Y=${y}`, 'success');
+    });
+
     const ncbotControl = (action) => {
       const error = new Error(`Workflow control: ${action}`);
       error.name = 'NcbotWorkflowControl';
@@ -152,6 +316,8 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       target: { ...target, host, port, targetKey, endpoint },
       createCdp,
       checkwt,
+      randomClick,
+      rc: randomClick,
       __ncbotControl: ncbotControl,
       setTimeout: trackedSetTimeout,
       clearTimeout: trackedClearTimer,
@@ -204,6 +370,7 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       clearInterval(timer);
     }
     activeTimers.clear();
+    await removeMouseOverlay().catch(() => {});
     for (const s of activeCdpSessions) {
       await s.detach().catch(() => {});
     }

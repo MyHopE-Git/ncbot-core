@@ -103,7 +103,7 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
   }
 
 
-  async function runGroup(group, runState, cycle, groupIndex, groupCount) {
+  async function runGroup(group, runState, cycle, groupIndex, groupCount, showMouseOverlay = true) {
     const targets = getTargets();
     const target = targets.find((item) => targetKeyOf(item) === String(group.targetKey || '').trim());
 
@@ -143,7 +143,8 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
       code,
       timeoutMs: 300000,
       signal: runState.abortController.signal,
-      onLog
+      onLog,
+      showMouseOverlay
     });
 
     if (runState.stopped) return false;
@@ -180,7 +181,7 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
         for (let i = 0; i < groups.length; i += 1) {
           if (runState.stopped) break;
           const group = groups[i];
-          const didRun = await runGroup(group, runState, cycle, i + 1, groups.length);
+          const didRun = await runGroup(group, runState, cycle, i + 1, groups.length, settings.mouseOverlayEnabled !== false);
           if (didRun) executedGroups += 1;
         }
 
