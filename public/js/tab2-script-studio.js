@@ -1301,7 +1301,7 @@
       const nameInput = document.getElementById('scriptNameInput');
       if (nameInput) nameInput.value = suggested;
       if (editorEl) {
-        editorEl.value = 'console.log("Page URL:", page.url());\nawait page.waitForTimeout(500);\n';
+        editorEl.value = '';
         editorEl.dataset.dirty = '1';
       }
       activeLineNum = null;

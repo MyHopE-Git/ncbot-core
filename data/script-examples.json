@@ -1,1 +1,33 @@
-{}
+{
+  "ตย clickimg": [
+    "",
+    "4.clickimg ไม่ต้อง iffind ปรับเปอความเหมือนได้ด้วย",
+    "clickimg test.png",
+    "dclickimg test.png",
+    "rclickimg test.png",
+    "drclickimg test.png",
+    "moveimg test.png",
+    "",
+    "",
+    "แบบ JavaScript:",
+    "await clickimg(\"test.png\");",
+    "await dclickimg(\"test.png\");",
+    "await rclickimg(\"test.png\");",
+    "await drclickimg(\"test.png\");",
+    "await moveimg(\"test.png\");",
+    "",
+    "",
+    "ทุกคำสั่งกำหนดคะแนนความเหมือนขั้นต่ำไว้ที่ 80% เพื่อป้องกันการคลิกผิดตำแหน่งเมื่อไม่พบภาพจริง สามารถปรับเกณฑ์ใน JavaScript ได้ เช่น",
+    "await clickimg(\"test.png\", 90);",
+    "ตย",
+    "const similarity = await iffind(\"test.png\");",
+    "",
+    "if (similarity >= 80) {",
+    "    await clickimg(\"test.png\");",
+    "    console.log(\"พบภาพและคลิกแล้ว\");",
+    "} else {",
+    "    console.log(\"ไม่พบภาพตามเกณฑ์\");",
+    "}",
+    "ข้อควรระวัง: ตัวอย่างที่สองจะค้นหาภาพซ้ำ 2 รอบ เพราะ clickimg() ค้นหาเองอีกครั้ง ดังนั้นถ้าต้องการแค่คลิก ใช้แบบแรกจะเหมาะกว่าครับ"
+  ]
+}

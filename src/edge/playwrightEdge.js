@@ -4,6 +4,8 @@ const { normalizeHost } = require('../utils/storage');
 const { readGameWeight } = require('./gameWeightReader');
 const { compileWorkflowScript } = require('../runner/workflowScript');
 const { createRandomClick } = require('../runner/playwrightHelpers');
+const { findImageOnPage } = require('../runner/imageMatcher');
+const { createImageActions } = require('../runner/imageActions');
 
 async function resolveNightcampPage(browser) {
   const contexts = browser.contexts();
@@ -295,6 +297,17 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       logFn(`[Random Click] คลิก 1 ครั้งที่ X=${x}, Y=${y}`, 'success');
     });
 
+    // ค้นหารูปจากคลัง Tab 2 บนภาพหน้าจอปัจจุบัน คืนค่าความเหมือน 0-100
+    const iffind = async (filename) => {
+      const match = await findImageOnPage(page, filename);
+      logFn(`[iffind] ${match.filename}: เหมือน ${match.similarity}% | ตำแหน่ง X=${match.x}, Y=${match.y} | ขนาด ${match.width}x${match.height}`, 'info');
+      return match.similarity;
+    };
+
+    // คำสั่งเมาส์ที่อิงตำแหน่งกึ่งกลางของภาพที่ค้นพบในคลัง Tab 2
+    // ตั้งเกณฑ์เริ่มต้น 80% เพื่อป้องกันคลิกตำแหน่งสุ่มเมื่อไม่พบภาพจริง
+    const imageActions = createImageActions({ page, log: logFn, finder: findImageOnPage });
+
     const ncbotControl = (action) => {
       const error = new Error(`Workflow control: ${action}`);
       error.name = 'NcbotWorkflowControl';
@@ -318,6 +331,8 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
       checkwt,
       randomClick,
       rc: randomClick,
+      iffind,
+      ...imageActions,
       __ncbotControl: ncbotControl,
       setTimeout: trackedSetTimeout,
       clearTimeout: trackedClearTimer,

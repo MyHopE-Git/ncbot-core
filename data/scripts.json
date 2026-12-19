@@ -651,5 +651,31 @@
     "//1000 ตัวหน้า = เวลาขั้นต่ำ (ms)",
     "",
     "//1000 ตัวหลัง = ช่วงที่ต้องการบวกเพิ่ม (เช่น ถ้าอยากได้ 1000–1500 ms ให้แก้เป็น 1000 + Math.random() * 500)"
+  ],
+  "เช็คซ่อม": [
+    "await page.keyboard.press(\"Escape\");",
+    "await page.waitForTimeout(200 + Math.random() * 200);",
+    "await page.keyboard.press(\"Escape\");",
+    "await page.waitForTimeout(200 + Math.random() * 200);",
+    "await page.keyboard.press(\"Escape\");",
+    "await page.waitForTimeout(200 + Math.random() * 200);",
+    "",
+    "iffind ซ่อม.png > 90%",
+    "    log เริ่มการซ่อม",
+    "    await page.waitForTimeout(700 + Math.random() * 300);",
+    "    await clickimg(\"ซ่อม.png\", 95);",
+    "    await page.waitForTimeout(5000 + Math.random() * 500);",
+    "    await clickimg(\"กดซ่อม.png\", 95);",
+    "    await page.waitForTimeout(800 + Math.random() * 500)",
+    "    await page.waitForTimeout(700 + Math.random() * 300);",
+    "//ปิดจอซ่อม",
+    "    await page.keyboard.press(\"Escape\");",
+    "    await page.waitForTimeout(200 + Math.random() * 200);",
+    "    ",
+    "else",
+    "    log ยังไม่ต้องซ่อม",
+    "end if",
+    "",
+    ""
   ]
 }

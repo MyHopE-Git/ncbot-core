@@ -5,6 +5,7 @@ const express = require('express');
 const { chromium } = require('playwright');
 const { sendCommand } = require('../edge/portEdge');
 const { runPlaywrightScript } = require('../edge/playwrightEdge');
+const { sanitizePngName } = require('../utils/fileNames');
 const {
   CAPTURES_DIR,
   TARGETS_FILE,
@@ -14,16 +15,6 @@ const {
   writeJsonSafe,
   normalizeHost
 } = require('../utils/storage');
-
-function sanitizePngName(rawName) {
-  const base = String(rawName || '')
-    .trim()
-    .replace(/\.png$/i, '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  const safeBase = base || `cap_${Date.now()}`;
-  return `${safeBase}.png`;
-}
 
 function resolveSafeCapturePath(filename) {
   const clean = path.basename(String(filename || ''));

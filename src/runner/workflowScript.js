@@ -11,6 +11,7 @@
  *   :<label>              Define a jump label.
  *   x = checkwt           Read the game's weight percentage into x.
  *   if x > 80 / else / end if
+ *   iffind image.png > 80% / else / end if (compare against Tab 2 image gallery)
  *   if checkwt > 80 / else / end if
  *   log <message>         Write a message to the application log.
  */
@@ -20,16 +21,26 @@ const GOTO_RE = /^goto\s+([a-zA-Z0-9_-]+)\s*;?$/i;
 const WEIGHT_ASSIGN_RE = /^(?:(const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=\s*checkwt\s*;?$/i;
 const DSL_IF_RE = /^if\s+(.+?)\s*$/i;
 const DSL_COMPARE_RE = /^([A-Za-z_$][\w$]*|checkwt)\s*(>=|<=|==|!=|>|<)\s*(-?(?:\d+(?:\.\d*)?|\.\d+)|true|false|null|[A-Za-z_$][\w$]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/i;
+const DSL_IFFIND_RE = /^iffind\s+(?:"([^"]+\.png)"|'([^']+\.png)'|(.+?\.png))\s*(>=|<=|==|!=|>|<)\s*(\d+(?:\.\d+)?)%?$/i;
+const DSL_IMAGE_ACTION_RE = /^(clickimg|dclickimg|rclickimg|drclickimg|moveimg)\s+(?:"([^"]+\.png)"|'([^']+\.png)'|(.+?\.png))\s*;?$/i;
 
 function normalizeLabel(label) {
   return String(label).toLowerCase();
 }
 
 function parseCondition(rawCondition, lineNumber) {
+  const imageMatch = String(rawCondition).match(DSL_IFFIND_RE);
+  if (imageMatch) {
+    const filename = imageMatch[1] || imageMatch[2] || imageMatch[3];
+    const operator = imageMatch[4];
+    const threshold = Number(imageMatch[5]);
+    return `(await iffind(${JSON.stringify(filename)}) ${operator} ${threshold})`;
+  }
+
   const match = String(rawCondition).match(DSL_COMPARE_RE);
   if (!match) {
     throw new Error(
-      `บรรทัด ${lineNumber}: เงื่อนไข if ไม่ถูกต้อง ใช้รูปแบบ เช่น if x > 80 หรือ if checkwt >= 80`
+      `บรรทัด ${lineNumber}: เงื่อนไข if ไม่ถูกต้อง ใช้ if x > 80 หรือ iffind test.png > 80%`
     );
   }
 
@@ -102,6 +113,20 @@ function parseWorkflowScript(source) {
         continue;
       }
 
+      const imageAction = trimmed.match(DSL_IMAGE_ACTION_RE);
+      if (imageAction) {
+        flushRaw();
+        hasDsl = true;
+        nodes.push({
+          type: 'imageAction',
+          action: imageAction[1].toLowerCase(),
+          filename: imageAction[2] || imageAction[3] || imageAction[4],
+          lineNumber
+        });
+        index += 1;
+        continue;
+      }
+
       if (/^break$/i.test(trimmed)) {
         flushRaw();
         hasDsl = true;
@@ -151,15 +176,16 @@ function parseWorkflowScript(source) {
       }
 
       // DSL if deliberately excludes normal JavaScript `if (...) {`.
-      const ifMatch = trimmed.match(DSL_IF_RE);
-      if (ifMatch && !/^if\s*\(/i.test(trimmed) && !/\{\s*$/.test(trimmed)) {
+      const imageIf = DSL_IFFIND_RE.test(trimmed);
+      const ifMatch = trimmed.match(DSL_IF_RE) || (imageIf ? [trimmed, trimmed] : null);
+      if (ifMatch && (imageIf || (!/^if\s*\(/i.test(trimmed) && !/\{\s*$/.test(trimmed)))) {
         let condition;
         try {
-          condition = parseCondition(ifMatch[1], lineNumber);
+          condition = parseCondition(imageIf ? trimmed : ifMatch[1], lineNumber);
         } catch (err) {
           // Only treat it as a DSL condition when its left-hand side looks like
           // a simple variable or checkwt. Normal JS if statements pass through.
-          if (/^if\s+(?:checkwt|[A-Za-z_$][\w$]*)\b/i.test(trimmed)) {
+          if (imageIf || /^if\s+(?:checkwt|[A-Za-z_$][\w$]*)\b/i.test(trimmed)) {
             throw err;
           }
           rawLines.push(originalLine);
@@ -229,6 +255,12 @@ function emitNodes(nodes, labels) {
     switch (node.type) {
       case 'js':
         output.push(node.code);
+        break;
+
+      case 'imageAction':
+        // Image actions use the center of the best matching region. The runtime
+        // refuses to act when similarity is below its safe default threshold.
+        output.push(`await ${node.action}(${JSON.stringify(node.filename)});`);
         break;
 
       case 'log':

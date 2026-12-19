@@ -125,7 +125,7 @@
           <div class="snippet-bar">
             <span style="font-size:11.5px; color:#9fb0c2;">โค้ดลัด PW:</span>
             <button class="btn-chip" data-snippet="await page.waitForTimeout(1000);">+ wait 1s</button>
-            <button class="btn-chip" data-snippet="await page.waitForTimeout(500 + Math.random() * 800);">+ random wait</button>
+            <button class="btn-chip" data-snippet="await page.waitForTimeout(700 + Math.random() * 300);">+ random wait</button>
             <button class="btn-chip" data-snippet="await page.mouse.click(100, 100);">+ mouse.click</button>
             <button class="btn-chip" data-snippet="await page.mouse.move(100, 100);">+ mouse.move</button>
             <button class="btn-chip" data-snippet="await page.mouse.dblclick(100, 100);">+ double click</button>
@@ -142,6 +142,19 @@
             <button class="btn-chip" data-snippet='await page.locator("selector").count();'>+ locator.count</button>
             <button class="btn-chip" data-snippet='console.log("URL:", page.url());'>+ log</button>
             <button class="btn-chip" data-snippet='if (await page.locator("selector").count()) { /* ทำงานเมื่อพบ */ }'>+ if found</button>
+            <button class="btn-chip" data-snippet='const similarity = await iffind("test.png");'>+ iffind image</button>
+            <button class="btn-chip" data-snippet='iffind test.png > 80%
+    log เหมือนเกิน 80
+    next
+else
+    log เหมือนต่ำกว่า 80
+    break
+end if'>+ iffind if/else</button>
+            <button class="btn-chip" data-snippet='await clickimg("test.png");'>+ clickimg</button>
+            <button class="btn-chip" data-snippet='await dclickimg("test.png");'>+ dclickimg</button>
+            <button class="btn-chip" data-snippet='await rclickimg("test.png");'>+ rclickimg</button>
+            <button class="btn-chip" data-snippet='await drclickimg("test.png");'>+ drclickimg</button>
+            <button class="btn-chip" data-snippet='await moveimg("test.png");'>+ moveimg</button>
           </div>
 
           <div class="editor-wrap">
@@ -157,6 +170,8 @@
               <div><code>goto 1</code> กระโดดไปยัง Label <code>:1</code> ภายใน Script เดียวกัน</div>
               <div><code>x = checkwt</code> อ่านเปอร์เซ็นต์น้ำหนักในเกมเก็บไว้ในตัวแปร <code>x</code></div>
               <div><code>if x &gt; 80</code> / <code>else</code> / <code>end if</code> ใช้เงื่อนไขแบบย่อได้</div>
+              <div><code>iffind test.png &gt; 80%</code> ตรวจรูปจากคลังภาพ Tab 2 ในหน้าเกมปัจจุบัน แล้วเข้าเงื่อนไขเมื่อคะแนนความเหมือนถึงเกณฑ์</div>
+              <div><code>clickimg test.png</code>, <code>dclickimg test.png</code>, <code>rclickimg test.png</code>, <code>drclickimg test.png</code>, <code>moveimg test.png</code> สั่งเมาส์ตรงกลางรูปที่พบจากคลังภาพ โดยต้องได้คะแนนเหมือนอย่างน้อย 80% (JavaScript สามารถกำหนดเกณฑ์เป็นอาร์กิวเมนต์ตัวที่ 2 ได้)</div>
               <pre>x = checkwt
 if x &gt; 80
     log น้ำหนักเกิน 80% ไป Step ถัดไป
