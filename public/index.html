@@ -169,7 +169,7 @@ end if'>+ iffind if/else</button>
               <div><code>next</code> จบ Script ปัจจุบัน แล้วไป Step ถัดไปในกลุ่มเดิม</div>
               <div><code>goto 1</code> กระโดดไปยัง Label <code>:1</code> ภายใน Script เดียวกัน</div>
               <div><code>x = checkwt</code> อ่านเปอร์เซ็นต์น้ำหนักในเกมเก็บไว้ในตัวแปร <code>x</code></div>
-              <div><code>if x &gt; 80</code> / <code>else</code> / <code>end if</code> ใช้เงื่อนไขแบบย่อได้</div>
+              <div><code>if isDead</code> / <code>if !isDead</code> ตรวจค่า true/false ของตัวแปรได้ และยังใช้ <code>if x &gt; 80</code> ได้เหมือนเดิม</div>
               <div><code>iffind test.png &gt; 80%</code> ตรวจรูปจากคลังภาพ Tab 2 ในหน้าเกมปัจจุบัน แล้วเข้าเงื่อนไขเมื่อคะแนนความเหมือนถึงเกณฑ์</div>
               <div><code>clickimg test.png</code>, <code>dclickimg test.png</code>, <code>rclickimg test.png</code>, <code>drclickimg test.png</code>, <code>moveimg test.png</code> สั่งเมาส์ตรงกลางรูปที่พบจากคลังภาพ โดยต้องได้คะแนนเหมือนอย่างน้อย 80% (JavaScript สามารถกำหนดเกณฑ์เป็นอาร์กิวเมนต์ตัวที่ 2 ได้)</div>
               <pre>x = checkwt

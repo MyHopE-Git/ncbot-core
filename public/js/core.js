@@ -221,25 +221,58 @@ window.NCBotCore = (() => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    document.getElementById('btnGlobalStart')?.addEventListener('click', async () => {
-      const activeTargets = state.targets.filter((t) => t.enabled !== false);
-      const pausedTargets = state.targets.filter((t) => t.enabled === false);
+    document.getElementById('btnGlobalStart')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      const scriptName = String(globalScriptSelect?.value || '').trim();
+      const activeTargets = state.targets.filter((target) => target.enabled !== false);
+      const pausedCount = state.targets.length - activeTargets.length;
 
-      if (pausedTargets.length > 0) {
-        appendLog({
-          target: 'START-ALL',
-          level: 'info',
-          message: `ข้าม ${pausedTargets.length} Port ที่อยู่ในสถานะ พักงาน`
+      if (!scriptName) {
+        appendLog({ target: 'START-ALL', level: 'error', message: 'กรุณาเลือกสคริปต์จากรายการด้านบนก่อนเริ่มทำงาน' });
+        return;
+      }
+      if (!activeTargets.length) {
+        appendLog({ target: 'START-ALL', level: 'error', message: 'ไม่มี Port ที่เปิดใช้งานสำหรับเริ่มสคริปต์' });
+        return;
+      }
+
+      if (button) button.disabled = true;
+      appendLog({
+        target: 'START-ALL',
+        level: 'info',
+        message: `กำลังเริ่มสคริปต์ "${scriptName}" พร้อมกัน ${activeTargets.length} Port${pausedCount ? ` | ข้าม Port พักงาน ${pausedCount} จอ` : ''}`
+      });
+
+      try {
+        const res = await fetch('/api/control/start-all', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scriptName })
         });
-      }
+        const data = await res.json().catch(() => ({}));
 
-      for (const t of activeTargets) {
-        const key = `${t.host}:${t.port}`;
-        if (!state.runningKeys.includes(key)) {
-          await startTargetByKey(key);
+        if (!res.ok || !data.ok) {
+          appendLog({ target: 'START-ALL', level: 'error', message: data.error || 'เริ่มสคริปต์ทุกจอไม่สำเร็จ' });
+        } else {
+          appendLog({
+            target: 'START-ALL',
+            level: 'success',
+            message: `ส่งเริ่มสคริปต์ "${data.scriptName || scriptName}" แล้ว ${data.started?.length || 0} Port พร้อมกัน`
+          });
         }
+
+        for (const item of data.skipped || []) {
+          appendLog({ target: item.key, level: 'warn', message: item.reason || 'ข้ามเพราะ Port กำลังทำงานอยู่' });
+        }
+        for (const item of data.failed || []) {
+          appendLog({ target: item.key, level: 'error', message: item.error || 'เริ่มสคริปต์ไม่สำเร็จ' });
+        }
+      } catch (err) {
+        appendLog({ target: 'START-ALL', level: 'error', message: `เรียก Start Script All ผิดพลาด: ${err.message}` });
+      } finally {
+        if (button) button.disabled = false;
+        await syncFromServer();
       }
-      await syncFromServer();
     });
 
     document.getElementById('btnGlobalWorkflowStart')?.addEventListener('click', async () => {
@@ -259,12 +292,27 @@ window.NCBotCore = (() => {
 
     document.getElementById('btnGlobalStop')?.addEventListener('click', async () => {
       try {
-        await fetch('/api/workflows/stop', { method: 'POST' });
+        const workflowRes = await fetch('/api/workflows/stop', { method: 'POST' });
+        const workflowData = await workflowRes.json().catch(() => ({}));
+        if (!workflowRes.ok) {
+          appendLog({ target: 'WORKFLOW', level: 'error', message: workflowData.error || 'หยุด Workflow ไม่สำเร็จ' });
+        }
       } catch (err) {
         appendLog({ target: 'WORKFLOW', level: 'error', message: `หยุด Workflow ไม่สำเร็จ: ${err.message}` });
       }
-      for (const key of [...state.runningKeys]) {
-        await stopTargetByKey(key);
+
+      try {
+        const res = await fetch('/api/control/stop-all', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          appendLog({ target: 'START-ALL', level: 'error', message: data.error || 'ส่ง Stop All ไม่สำเร็จ' });
+        } else if ((data.stopping || []).length) {
+          appendLog({ target: 'START-ALL', level: 'warn', message: `ส่งคำสั่งหยุดไปยัง ${(data.stopping || []).length} Port แล้ว` });
+        } else {
+          appendLog({ target: 'START-ALL', level: 'info', message: 'ไม่มีสคริปต์ Playwright ที่กำลังทำงานอยู่' });
+        }
+      } catch (err) {
+        appendLog({ target: 'START-ALL', level: 'error', message: `ส่ง Stop All ผิดพลาด: ${err.message}` });
       }
       await syncFromServer();
     });

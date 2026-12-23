@@ -88,6 +88,23 @@ function createPortsRouter({ runner, workflowRunner, onTargetsChange }) {
     res.json(result);
   });
 
+  router.post('/control/start-all', async (req, res) => {
+    const scriptName = String(req.body?.scriptName || '').trim();
+
+    if (workflowRunner && workflowRunner.isRunning()) {
+      return res.status(409).json({ error: 'Workflow กำลังทำงานอยู่ กรุณาหยุด Workflow ก่อนใช้ Start Script All' });
+    }
+
+    const targets = readJsonSafe(TARGETS_FILE, []);
+    const result = await runner.startAll(targets, scriptName);
+    if (!result.ok) {
+      const statusCode = result.skipped?.length && !result.started?.length ? 409 : 400;
+      return res.status(statusCode).json(result);
+    }
+
+    res.json(result);
+  });
+
   router.post('/control/start', async (req, res) => {
     const { targetKey, scriptName } = req.body || {};
     const targets = readJsonSafe(TARGETS_FILE, []);
@@ -102,7 +119,7 @@ function createPortsRouter({ runner, workflowRunner, onTargetsChange }) {
       return res.status(400).json({ error: `Target "${targetKey}" is disabled` });
     }
     if (workflowRunner && workflowRunner.isRunning()) {
-      return res.status(409).json({ error: 'Workflow กำลังทำงานอยู่ กรุณาหยุด Workflow ก่อนใช้ Start All แบบเดิม' });
+      return res.status(409).json({ error: 'Workflow กำลังทำงานอยู่ กรุณาหยุด Workflow ก่อนใช้ Start Script All' });
     }
 
     const result = await runner.start(target, scriptName);
@@ -111,6 +128,11 @@ function createPortsRouter({ runner, workflowRunner, onTargetsChange }) {
     }
 
     res.json({ ok: true, running: runner.getRunningKeys() });
+  });
+
+  router.post('/control/stop-all', (req, res) => {
+    const result = runner.stopAll();
+    res.json({ ...result, running: runner.getRunningKeys() });
   });
 
   router.post('/control/stop', (req, res) => {

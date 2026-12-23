@@ -736,7 +736,7 @@
           runId,
           targetKey: key,
           code: cleanCode,
-          timeoutMs: 30000,
+          timeoutMs: 600000,
           showMouseOverlay: document.getElementById('studioTestMouseOverlay')?.checked !== false
         })
       });

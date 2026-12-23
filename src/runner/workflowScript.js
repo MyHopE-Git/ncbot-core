@@ -11,6 +11,7 @@
  *   :<label>              Define a jump label.
  *   x = checkwt           Read the game's weight percentage into x.
  *   if x > 80 / else / end if
+ *   if isDead / if !isDead (truthy/falsey variable checks)
  *   iffind image.png > 80% / else / end if (compare against Tab 2 image gallery)
  *   if checkwt > 80 / else / end if
  *   log <message>         Write a message to the application log.
@@ -28,8 +29,18 @@ function normalizeLabel(label) {
   return String(label).toLowerCase();
 }
 
+function resolveConditionIdentifier(name) {
+  const normalized = String(name).toLowerCase();
+  if (normalized === 'checkwt') return '(await checkwt())';
+  if (normalized === 'true' || normalized === 'false' || normalized === 'null' || normalized === 'undefined') {
+    return normalized;
+  }
+  return `__ncbotVars[${JSON.stringify(name)}]`;
+}
+
 function parseCondition(rawCondition, lineNumber) {
-  const imageMatch = String(rawCondition).match(DSL_IFFIND_RE);
+  const raw = String(rawCondition).trim();
+  const imageMatch = raw.match(DSL_IFFIND_RE);
   if (imageMatch) {
     const filename = imageMatch[1] || imageMatch[2] || imageMatch[3];
     const operator = imageMatch[4];
@@ -37,21 +48,108 @@ function parseCondition(rawCondition, lineNumber) {
     return `(await iffind(${JSON.stringify(filename)}) ${operator} ${threshold})`;
   }
 
-  const match = String(rawCondition).match(DSL_COMPARE_RE);
+  // Convenient Boolean shorthand: `if isDead` and `if !isDead`.
+  // Variables declared in JavaScript lines are copied into __ncbotVars by
+  // syncDslVariableDeclarations() before the DSL condition is evaluated.
+  const booleanMatch = raw.match(/^(!\s*)?([A-Za-z_$][\w$]*|true|false|null|undefined)$/i);
+  if (booleanMatch) {
+    const negate = Boolean(booleanMatch[1]);
+    const value = resolveConditionIdentifier(booleanMatch[2]);
+    return negate ? `(!Boolean(${value}))` : `(Boolean(${value}))`;
+  }
+
+  const match = raw.match(DSL_COMPARE_RE);
   if (!match) {
     throw new Error(
-      `บรรทัด ${lineNumber}: เงื่อนไข if ไม่ถูกต้อง ใช้ if x > 80 หรือ iffind test.png > 80%`
+      `บรรทัด ${lineNumber}: เงื่อนไข if ไม่ถูกต้อง ใช้ if isDead, if !isDead, if x > 80 หรือ iffind test.png > 80%`
     );
   }
 
-  const left = match[1].toLowerCase() === 'checkwt'
-    ? 'await checkwt()'
-    : `__ncbotVars[${JSON.stringify(match[1])}]`;
+  const left = resolveConditionIdentifier(match[1]);
   const operator = match[2];
-  let right = match[3];
-  if (/^(true|false|null)$/i.test(right)) right = right.toLowerCase();
+  const rightToken = match[3];
+  const right = /^(true|false|null|undefined)$/i.test(rightToken)
+    ? rightToken.toLowerCase()
+    : /^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(rightToken) || /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/.test(rightToken)
+      ? rightToken
+      : resolveConditionIdentifier(rightToken);
 
   return `(${left} ${operator} ${right})`;
+}
+
+function scanJsDelimiters(line, state) {
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    const next = line[i + 1];
+
+    if (state.blockComment) {
+      if (ch === '*' && next === '/') {
+        state.blockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (state.quote) {
+      if (state.escaped) {
+        state.escaped = false;
+      } else if (ch === '\\') {
+        state.escaped = true;
+      } else if (ch === state.quote) {
+        state.quote = null;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') break;
+    if (ch === '/' && next === '*') {
+      state.blockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      state.quote = ch;
+      continue;
+    }
+
+    if (ch === '(') state.round += 1;
+    else if (ch === ')') state.round -= 1;
+    else if (ch === '{') state.curly += 1;
+    else if (ch === '}') state.curly -= 1;
+    else if (ch === '[') state.square += 1;
+    else if (ch === ']') state.square -= 1;
+  }
+}
+
+function syncDslVariableDeclarations(code) {
+  const lines = String(code).split('\n');
+  const output = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const declaration = lines[index].match(/^(\s*)(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.*)$/);
+    if (!declaration) {
+      output.push(lines[index]);
+      continue;
+    }
+
+    const indent = declaration[1];
+    const name = declaration[3];
+    const firstExpressionLine = declaration[4];
+    const state = { round: 0, curly: 0, square: 0, quote: null, escaped: false, blockComment: false };
+    const statementLines = [`${indent}var ${name} = ${firstExpressionLine}`];
+    scanJsDelimiters(firstExpressionLine, state);
+
+    // Keep collecting common multi-line expressions (such as page.evaluate
+    // callbacks) until their parentheses/braces/brackets are balanced.
+    while ((state.round > 0 || state.curly > 0 || state.square > 0 || state.quote || state.blockComment) && index + 1 < lines.length) {
+      index += 1;
+      statementLines.push(lines[index]);
+      scanJsDelimiters(lines[index], state);
+    }
+
+    output.push(...statementLines);
+    output.push(`${indent}__ncbotVars[${JSON.stringify(name)}] = ${name};`);
+  }
+
+  return output.join('\n');
 }
 
 function parseWorkflowScript(source) {
@@ -185,7 +283,7 @@ function parseWorkflowScript(source) {
         } catch (err) {
           // Only treat it as a DSL condition when its left-hand side looks like
           // a simple variable or checkwt. Normal JS if statements pass through.
-          if (imageIf || /^if\s+(?:checkwt|[A-Za-z_$][\w$]*)\b/i.test(trimmed)) {
+          if (imageIf || /^if\s+!?[A-Za-z_$][\w$]*\b/i.test(trimmed)) {
             throw err;
           }
           rawLines.push(originalLine);
@@ -254,7 +352,7 @@ function emitNodes(nodes, labels) {
   for (const node of nodes) {
     switch (node.type) {
       case 'js':
-        output.push(node.code);
+        output.push(syncDslVariableDeclarations(node.code));
         break;
 
       case 'imageAction':

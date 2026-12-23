@@ -169,7 +169,17 @@ async function installMouseVisualizer(page) {
   };
 }
 
-async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, signal, compileWorkflowDsl = false, showMouseOverlay = true }) {
+async function runPlaywrightScript({
+  target,
+  code,
+  timeoutMs = 30000,
+  onLog,
+  signal,
+  compileWorkflowDsl = false,
+  showMouseOverlay = true,
+  repeat = false,
+  repeatDelayMs = 500
+}) {
   if (!target || !target.host || !target.port) {
     return { ok: false, error: 'ไม่ได้ระบุ Port เป้าหมาย (host/port)' };
   }
@@ -351,28 +361,74 @@ async function runPlaywrightScript({ target, code, timeoutMs = 30000, onLog, sig
     };
 
     const vmContext = vm.createContext(sandbox);
-    const executionPromise = vm.runInContext(wrappedSource, vmContext, {
-      filename: `pw-${targetKey}.js`,
-      timeout: timeoutMs
-    });
 
-    let timerId = null;
-    const timeoutPromise = new Promise((_, reject) => {
-      timerId = setTimeout(() => {
-        reject(new Error(`หมดเวลาทำงานสคริปต์ (${timeoutMs}ms)`));
-      }, timeoutMs);
-    });
+    const executeOneCycle = async () => {
+      // A fresh async-function scope per cycle allows scripts containing const/let
+      // declarations to be safely repeated in the same browser/CDP connection.
+      const executionPromise = vm.runInContext(wrappedSource, vmContext, {
+        filename: `pw-${targetKey}.js`,
+        timeout: timeoutMs
+      });
 
-    const result = await Promise.race([executionPromise, timeoutPromise, cancellationPromise]).finally(() => {
-      if (timerId) clearTimeout(timerId);
-    });
+      let timerId = null;
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => {
+          reject(new Error(`หมดเวลาทำงานสคริปต์ (${timeoutMs}ms)`));
+        }, timeoutMs);
+      });
 
-    logFn(`[PW] รันสคริปต์บน ${targetKey} เสร็จสิ้น`, 'success');
-    return { ok: true, result };
+      try {
+        return await Promise.race([executionPromise, timeoutPromise, cancellationPromise]);
+      } finally {
+        if (timerId) clearTimeout(timerId);
+      }
+    };
+
+    if (!repeat) {
+      const result = await executeOneCycle();
+      logFn(`[PW] รันสคริปต์บน ${targetKey} เสร็จสิ้น`, 'success');
+      return { ok: true, result };
+    }
+
+    const safeRepeatDelayMs = Math.max(0, Math.min(60000, Number(repeatDelayMs) || 0));
+    let cycle = 0;
+    while (true) {
+      if (signal?.aborted) throw new Error('ผู้ใช้สั่งหยุดการทำงาน');
+      cycle += 1;
+      logFn(`[PW] เริ่มรอบที่ ${cycle} บน ${targetKey}`, 'info');
+      await executeOneCycle();
+      logFn(`[PW] จบรอบที่ ${cycle} บน ${targetKey}`, 'success');
+
+      // Clean script-created timers and CDP sessions between cycles to prevent
+      // long-running Start All jobs from accumulating handles over time.
+      for (const timer of activeTimers) {
+        clearTimeout(timer);
+        clearInterval(timer);
+      }
+      activeTimers.clear();
+      for (const session of activeCdpSessions) {
+        await session.detach().catch(() => {});
+      }
+      activeCdpSessions.clear();
+
+      let delayTimer = null;
+      const delayPromise = new Promise((resolve) => {
+        delayTimer = setTimeout(resolve, safeRepeatDelayMs);
+      });
+      try {
+        await Promise.race([delayPromise, cancellationPromise]);
+      } finally {
+        if (delayTimer) clearTimeout(delayTimer);
+      }
+    }
   } catch (err) {
     if (err && (err.__ncbotWorkflowControl === 'break' || err.__ncbotWorkflowControl === 'next')) {
-      logFn(`[Workflow DSL] จบการทดสอบสคริปด้วยคำสั่ง ${err.__ncbotWorkflowControl}`, 'warn');
+      logFn(`[Workflow DSL] จบการทำงานด้วยคำสั่ง ${err.__ncbotWorkflowControl}`, 'warn');
       return { ok: true, control: err.__ncbotWorkflowControl };
+    }
+    if (signal?.aborted) {
+      logFn(`[PW] ได้รับคำสั่งหยุดบน ${targetKey}`, 'warn');
+      return { ok: false, cancelled: true, error: 'ผู้ใช้สั่งหยุดการทำงาน' };
     }
     logFn(`[PW] ผิดพลาดบน ${targetKey}: ${err.message}`, 'error');
     return { ok: false, error: err.message };
