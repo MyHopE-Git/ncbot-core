@@ -94,3 +94,44 @@ test('POST /control/stop-all aborts all runner jobs', () => {
   assert.deepEqual(res.payload.stopping, ['127.0.0.1:9101']);
   assert.deepEqual(res.payload.running, ['127.0.0.1:9101']);
 });
+
+
+test('POST /control/start starts only the selected Port and identifies the action as single-Port', async () => {
+  let received = null;
+  const runner = {
+    start: (target, scriptName, options) => {
+      received = { target, scriptName, options };
+      return { ok: true, targetKey: `${target.host}:${target.port}`, scriptName };
+    },
+    getRunningKeys: () => ['127.0.0.1:9101']
+  };
+  const router = createPortsRouter({ runner, workflowRunner: { isRunning: () => false } });
+  const res = responseRecorder();
+
+  await router.handlers.get('POST /control/start')({
+    body: { targetKey: '127.0.0.1:9101', scriptName: 'ไป ไข่แม่มังกร' }
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.payload.ok, true);
+  assert.equal(received.scriptName, 'ไป ไข่แม่มังกร');
+  assert.equal(received.target.port, 9101);
+  assert.deepEqual(received.options, { source: 'script-single' });
+});
+
+
+test('GET /state includes per-Port activity metadata when supported by the runner', () => {
+  const activity = {
+    '127.0.0.1:9101': { source: 'script-single', scriptName: 'test', phase: 'running' }
+  };
+  const runner = {
+    getRunningKeys: () => ['127.0.0.1:9101'],
+    getPortActivities: () => activity
+  };
+  const router = createPortsRouter({ runner, workflowRunner: { isRunning: () => false } });
+  const res = responseRecorder();
+
+  router.handlers.get('GET /state')({}, res);
+  assert.deepEqual(res.payload.portActivities, activity);
+  assert.deepEqual(res.payload.running, ['127.0.0.1:9101']);
+});

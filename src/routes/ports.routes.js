@@ -21,7 +21,8 @@ function createPortsRouter({ runner, workflowRunner, onTargetsChange }) {
     res.json({
       targets: readJsonSafe(TARGETS_FILE, []),
       scripts: readJsonSafe(SCRIPTS_FILE, {}),
-      running: runner.getRunningKeys()
+      running: runner.getRunningKeys(),
+      portActivities: typeof runner.getPortActivities === 'function' ? runner.getPortActivities() : {}
     });
   });
 
@@ -122,7 +123,7 @@ function createPortsRouter({ runner, workflowRunner, onTargetsChange }) {
       return res.status(409).json({ error: 'Workflow กำลังทำงานอยู่ กรุณาหยุด Workflow ก่อนใช้ Start Script All' });
     }
 
-    const result = await runner.start(target, scriptName);
+    const result = await runner.start(target, scriptName, { source: 'script-single' });
     if (!result.ok) {
       return res.status(400).json(result);
     }

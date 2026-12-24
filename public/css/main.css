@@ -145,6 +145,29 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-pause-mode { background: #1d4ed8; border-color: #3b82f6; color: #dbeafe; }
 .btn-open-mode { background: #1b6e43; border-color: #258d58; color: #dcfce7; }
 
+.port-control-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: #1a2028;
+  border: 1px solid #2e3846;
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: #9fb0c2;
+  font-size: 12px;
+}
+.port-control-toolbar label { font-weight: bold; color: #c8d3df; }
+.port-control-toolbar select { min-width: 230px; max-width: 100%; }
+.port-control-hint { color: #8292a6; font-size: 11px; }
+.port-work-status { display: inline-flex; flex-direction: column; gap: 2px; min-width: 120px; white-space: normal; }
+.port-work-status strong { font-size: 12px; font-weight: 700; }
+.port-work-status small { color: #8292a6; font-size: 10.5px; }
+.port-work-status.is-running strong { color: #7ee787; }
+.port-work-status.is-waiting strong { color: #f2cc60; }
+.port-work-status.is-stopping strong { color: #ffb86b; }
+.port-work-status.is-idle strong { color: #9fb0c2; font-weight: 500; }
+
 /* ตารางจัดการ Port */
 .table-wrap {
   background: #1a2028;
@@ -193,6 +216,33 @@ tr.row-paused { background: rgba(29, 78, 216, 0.08); }
   margin-bottom: 6px;
   font-size: 13px;
   color: #9fb0c2;
+}
+.log-tab-bar {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 0 8px;
+  scrollbar-width: thin;
+}
+.log-tab-btn {
+  flex: 0 0 auto;
+  height: 27px;
+  padding: 0 10px;
+  border: 1px solid #344252;
+  border-radius: 6px;
+  background: #202833;
+  color: #aab8c7;
+  font-size: 11.5px;
+}
+.log-tab-btn.active {
+  color: #fff;
+  border-color: #4ea1ff;
+  background: #26384d;
+}
+.log-tab-count {
+  margin-left: 5px;
+  color: #8b9bb0;
+  font-size: 10px;
 }
 #logBox {
   height: 190px;

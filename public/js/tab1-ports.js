@@ -3,6 +3,10 @@
   if (!Core) return;
 
   const portTableBody = document.getElementById('portTableBody');
+  const targetControlSelect = document.getElementById('targetControlSelect');
+  const startSelectedButton = document.getElementById('btnStartSelectedPort');
+  const stopSelectedButton = document.getElementById('btnStopSelectedPort');
+  const portControlHint = document.getElementById('portControlHint');
   const portStatuses = new Map(); // "host:port" -> { text, meta, cls }
   let isMutating = false;
 
@@ -10,24 +14,106 @@
     return (Array.isArray(list) ? list : []).map((t) => ({ ...t }));
   }
 
+  function targetKeyOf(target) {
+    const rawHost = String(target?.host || '127.0.0.1').trim().toLowerCase();
+    const host = rawHost === 'localhost' ? '127.0.0.1' : rawHost;
+    return `${host}:${Number(target?.port)}`;
+  }
+
+  function getWorkflowTargetKeys(workflowStatus) {
+    const keys = new Set(Array.isArray(workflowStatus?.queuedTargets) ? workflowStatus.queuedTargets : []);
+    if (workflowStatus?.currentTarget) keys.add(String(workflowStatus.currentTarget));
+    return keys;
+  }
+
+  function getWorkStatus(key) {
+    const activity = Core.getPortActivities()[key];
+    const workflow = Core.getWorkflowStatus();
+    if (workflow?.running && workflow.phase === 'stopping' && getWorkflowTargetKeys(workflow).has(key)) {
+      return { title: 'กำลังหยุด Workflow', detail: workflow.currentGroup || 'Scheduler', cls: 'is-stopping' };
+    }
+    if (workflow?.running && workflow.currentTarget === key) {
+      return { title: 'กำลังทำ Workflow', detail: workflow.currentGroup || 'กำลังทำกลุ่มงาน', cls: 'is-running' };
+    }
+    if (workflow?.running && getWorkflowTargetKeys(workflow).has(key)) {
+      const waiting = workflow.phase === 'waiting';
+      return { title: waiting ? 'Workflow · พักระหว่างรอบ' : 'Workflow · รอคิว', detail: workflow.currentGroup ? `กลุ่มปัจจุบัน: ${workflow.currentGroup}` : 'รอถึงลำดับของ Port นี้', cls: 'is-waiting' };
+    }
+    if (activity) {
+      const sourceLabel = activity.source === 'script-all' ? 'Start Script All' : 'Start Port';
+      const phaseLabel = activity.phase === 'stopping' ? 'กำลังหยุด' : activity.phase === 'starting' ? 'กำลังเริ่ม' : 'กำลังทำงาน';
+      return { title: `${phaseLabel} · ${sourceLabel}`, detail: activity.scriptName || 'Script', cls: activity.phase === 'stopping' ? 'is-stopping' : 'is-running' };
+    }
+    return { title: 'รอคำสั่ง', detail: 'ไม่มีงานกำลังทำงาน', cls: 'is-idle' };
+  }
+
+  function renderTargetControl() {
+    if (!targetControlSelect) return;
+    const targets = Core.getTargets();
+    const current = targetControlSelect.value;
+    targetControlSelect.innerHTML = '';
+    if (!targets.length) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = '-- ไม่มี Port --';
+      targetControlSelect.appendChild(option);
+    } else {
+      for (const target of targets) {
+        const key = targetKeyOf(target);
+        const option = document.createElement('option');
+        option.value = key;
+        option.textContent = `${target.name || `Port ${target.port}`} (${key})${target.enabled === false ? ' · พักงาน' : ''}`;
+        targetControlSelect.appendChild(option);
+      }
+      if (targets.some((target) => targetKeyOf(target) === current)) {
+        targetControlSelect.value = current;
+      } else {
+        const firstEnabled = targets.find((target) => target.enabled !== false) || targets[0];
+        targetControlSelect.value = targetKeyOf(firstEnabled);
+      }
+    }
+    const key = targetControlSelect.value;
+    const selected = targets.find((target) => targetKeyOf(target) === key);
+    const isRunning = Core.getRunningKeys().includes(key);
+    const selectedActivity = Core.getPortActivities()[key];
+    const workflow = Core.getWorkflowStatus();
+    const workflowActive = Boolean(workflow?.running);
+    const hasSelection = Boolean(selected);
+    const hasScript = Boolean(document.getElementById('globalScriptSelect')?.value);
+    const canStart = hasSelection && selected.enabled !== false && !isRunning && !workflowActive && hasScript;
+    const canStop = hasSelection && isRunning && !workflowActive && selectedActivity?.phase !== 'stopping';
+    if (startSelectedButton) startSelectedButton.disabled = !canStart;
+    if (stopSelectedButton) stopSelectedButton.disabled = !canStop;
+    if (portControlHint) {
+      if (workflowActive) portControlHint.textContent = 'Workflow กำลังทำงานอยู่ · ใช้ Stop All เพื่อหยุด Workflow';
+      else if (!hasScript) portControlHint.textContent = 'กรุณาเลือก Script จากแถบด้านบนก่อนเริ่มงาน';
+      else if (selected?.enabled === false) portControlHint.textContent = 'Port นี้อยู่ในสถานะพักงาน · กดเปิดใช้งานในตารางก่อนเริ่ม';
+      else if (selectedActivity?.phase === 'stopping') portControlHint.textContent = 'Port นี้กำลังหยุดทำงาน กรุณารอให้สถานะอัปเดต';
+      else if (isRunning) portControlHint.textContent = 'Port นี้กำลังทำงาน · Stop Port หยุดเฉพาะจอนี้ · Start Script All จะข้ามไม่เริ่มซ้ำ';
+      else portControlHint.textContent = 'Start Port ใช้ Script ที่เลือกด้านบน · Stop Port หยุดเฉพาะจอนี้ · Start Script All จะข้าม Port ที่รันอยู่แล้ว';
+    }
+  }
+
   function renderTable() {
     if (!portTableBody) return;
     const targets = Core.getTargets();
     const runningKeys = Core.getRunningKeys();
+    renderTargetControl();
     portTableBody.innerHTML = '';
 
     if (!targets.length) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="9" style="text-align:center; color:#9fb0c2; padding:18px;">ยังไม่มีรายการ Port — กด + Add Port ด้านบนเพื่อเพิ่ม</td>`;
+      tr.innerHTML = `<td colspan="10" style="text-align:center; color:#9fb0c2; padding:18px;">ยังไม่มีรายการ Port — กด + Add Port ด้านบนเพื่อเพิ่ม</td>`;
       portTableBody.appendChild(tr);
       return;
     }
 
     targets.forEach((t, index) => {
-      const key = `${t.host}:${t.port}`;
+      const key = targetKeyOf(t);
       const isActiveMode = t.enabled !== false;
       const isRunning = runningKeys.includes(key);
       const st = portStatuses.get(key) || { text: 'ยังไม่ตรวจเช็ก', meta: '-', cls: 'status-idle' };
+      const work = getWorkStatus(key);
 
       const usageColHtml = isActiveMode
         ? `<span class="badge active">เปิดใช้งาน</span>`
@@ -39,6 +125,7 @@
       tr.innerHTML = `
         <td>${index + 1}</td>
         <td>${usageColHtml}</td>
+        <td><span class="port-work-status ${work.cls}"><strong>${Core.escapeHtml(work.title)}</strong><small>${Core.escapeHtml(work.detail)}</small></span></td>
         <td>${Core.escapeHtml(t.name)}</td>
         <td><code>${Core.escapeHtml(key)}</code> ${isRunning ? '<span class="badge active">กำลังรัน</span>' : ''}</td>
         <td class="${st.cls}">
@@ -94,7 +181,7 @@
     const targets = cloneTargets(Core.getTargets());
     const t = targets[index];
     if (!t) return;
-    const key = `${t.host}:${t.port}`;
+    const key = targetKeyOf(t);
     portStatuses.set(key, { text: 'กำลังตรวจเช็ก...', meta: Core.nowTime(), cls: 'status-idle' });
     renderTable();
 
@@ -215,7 +302,7 @@
       const targets = cloneTargets(Core.getTargets());
       const t = targets[idx];
       if (!t) return;
-      const key = `${t.host}:${t.port}`;
+      const key = targetKeyOf(t);
 
       if (action === 'set-open') {
         t.enabled = true;
@@ -251,6 +338,35 @@
           Core.appendLog({ target: key, level: 'warn', message: `ลบ "${t.name}" และอัปเดต targets.json แล้ว` });
         }
       }
+    });
+
+    targetControlSelect?.addEventListener('change', renderTargetControl);
+    document.getElementById('globalScriptSelect')?.addEventListener('change', renderTargetControl);
+
+    startSelectedButton?.addEventListener('click', async () => {
+      const key = String(targetControlSelect?.value || '').trim();
+      const scriptName = String(document.getElementById('globalScriptSelect')?.value || '').trim();
+      if (!key) {
+        Core.appendLog({ target: 'PORT-CONTROL', level: 'error', message: 'กรุณาเลือก Port ก่อนเริ่มงาน' });
+        return;
+      }
+      if (!scriptName) {
+        Core.appendLog({ target: key, level: 'error', message: 'กรุณาเลือก Script จากแถบด้านบนก่อนเริ่มงาน' });
+        return;
+      }
+      startSelectedButton.disabled = true;
+      if (stopSelectedButton) stopSelectedButton.disabled = true;
+      await Core.startTargetByKey(key, scriptName);
+      renderTable();
+    });
+
+    stopSelectedButton?.addEventListener('click', async () => {
+      const key = String(targetControlSelect?.value || '').trim();
+      if (!key) return;
+      startSelectedButton.disabled = true;
+      stopSelectedButton.disabled = true;
+      await Core.stopTargetByKey(key);
+      renderTable();
     });
 
     document.getElementById('btnCheckAll')?.addEventListener('click', checkAllPorts);

@@ -1,12 +1,15 @@
 const { normalizeHost } = require('../utils/storage');
+const { createPortWorker } = require('./portWorker');
 
 function createScriptRunner({
   getScripts,
   onLog = () => {},
   onStatusChange = () => {},
-  runScript
+  runScript,
+  workerFactory = (options, execute) => createPortWorker({ options, execute })
 }) {
-  const activeJobs = new Map(); // key: "host:port" -> { controller, scriptName, promise }
+  const activeJobs = new Map(); // key: "host:port" -> dedicated Port Worker
+  const portActivities = new Map(); // key -> { source, scriptName, phase, startedAt }
 
   // Lazy-load Playwright so the runner can be unit-tested with a fake executor.
   const executePlaywrightScript = runScript || ((options) => {
@@ -22,8 +25,14 @@ function createScriptRunner({
     return Array.from(activeJobs.keys());
   }
 
+  function getPortActivities() {
+    return Object.fromEntries(
+      Array.from(portActivities, ([key, activity]) => [key, { ...activity }])
+    );
+  }
+
   function notifyStatus() {
-    onStatusChange(getRunningKeys());
+    onStatusChange(getRunningKeys(), getPortActivities());
   }
 
   function log(targetKey, message, level = 'info') {
@@ -33,7 +42,7 @@ function createScriptRunner({
   function resolveScript(scriptName) {
     const cleanName = String(scriptName || '').trim();
     if (!cleanName) {
-      return { ok: false, error: 'กรุณาเลือกสคริปต์ก่อนกด Start Script All' };
+      return { ok: false, error: 'กรุณาเลือกสคริปต์ก่อนเริ่มงาน' };
     }
 
     const scripts = getScripts();
@@ -54,7 +63,7 @@ function createScriptRunner({
     return { ok: true, name: cleanName, code };
   }
 
-  function start(target, scriptName) {
+  function start(target, scriptName, { source = 'script-single' } = {}) {
     if (!target || !target.host || !Number.isInteger(Number(target.port))) {
       return { ok: false, error: 'ข้อมูล Target ไม่ถูกต้อง (ต้องมี host และ port)' };
     }
@@ -70,34 +79,53 @@ function createScriptRunner({
     const resolved = resolveScript(scriptName);
     if (!resolved.ok) return resolved;
 
-    const controller = new AbortController();
-    const job = {
-      controller,
-      scriptName: resolved.name,
-      promise: null
+    const options = {
+      target: { ...target, host: normalizeHost(target.host), port: Number(target.port) },
+      code: resolved.code,
+      timeoutMs: 300000,
+      compileWorkflowDsl: true,
+      showMouseOverlay: false,
+      repeat: true,
+      repeatDelayMs: 500,
+      onLog
     };
 
-    // Mark the Port as running before scheduling the Playwright task. This makes
-    // a multi-Port start atomic from the UI's point of view and avoids races.
-    activeJobs.set(key, job);
-    notifyStatus();
-    log(key, `[Start Script All] เริ่มสคริปต์ "${resolved.name}" ผ่าน Playwright (วนซ้ำจนกด Stop All)`, 'success');
+    let worker;
+    try {
+      worker = workerFactory(options, executePlaywrightScript);
+      if (!worker || typeof worker.start !== 'function' || typeof worker.stop !== 'function') {
+        throw new TypeError('workerFactory ต้องคืนค่า Port Worker ที่มี start() และ stop()');
+      }
+    } catch (error) {
+      log(key, `[Worker ${key}] สร้าง Worker ไม่สำเร็จ: ${error.message}`, 'error');
+      return { ok: false, error: error.message };
+    }
 
-    job.promise = Promise.resolve()
-      .then(() => executePlaywrightScript({
-        target: { ...target, host: normalizeHost(target.host), port: Number(target.port) },
-        code: resolved.code,
-        timeoutMs: 300000,
-        onLog,
-        signal: controller.signal,
-        compileWorkflowDsl: true,
-        showMouseOverlay: false,
-        repeat: true,
-        repeatDelayMs: 500
-      }))
+    // Register the Port before scheduling its asynchronous work. Each Port owns
+    // its own Worker object, AbortController, and lifecycle; one failure is isolated.
+    activeJobs.set(key, worker);
+    portActivities.set(key, {
+      source: source === 'script-all' ? 'script-all' : 'script-single',
+      scriptName: resolved.name,
+      phase: 'starting',
+      startedAt: Date.now(),
+      updatedAt: Date.now()
+    });
+    notifyStatus();
+    log(key, `[Worker ${key}] เริ่มสคริปต์ "${resolved.name}"`, 'success');
+
+    Promise.resolve()
+      .then(() => {
+        const activity = portActivities.get(key);
+        if (activity && activeJobs.get(key) === worker) {
+          portActivities.set(key, { ...activity, phase: 'running', updatedAt: Date.now() });
+          notifyStatus();
+        }
+        return worker.start();
+      })
       .then((result) => {
-        if (controller.signal.aborted) {
-          log(key, `[Start Script All] หยุดสคริปต์ "${resolved.name}" แล้ว`, 'warn');
+        if (worker.stopped) {
+          log(key, `[Worker ${key}] หยุดสคริปต์ "${resolved.name}" แล้ว`, 'warn');
           return;
         }
 
@@ -105,27 +133,28 @@ function createScriptRunner({
           const detail = result.control === 'break'
             ? 'ได้รับคำสั่ง break จึงหยุดการวนซ้ำ'
             : 'ได้รับคำสั่ง next แต่ไม่มี Step ถัดไปใน Start Script All จึงหยุด';
-          log(key, `[Start Script All] ${detail}`, 'warn');
+          log(key, `[Worker ${key}] ${detail}`, 'warn');
           return;
         }
 
         if (!result || !result.ok) {
-          log(key, `[Start Script All] สคริปต์หยุดเพราะเกิดข้อผิดพลาด: ${result?.error || 'ไม่ทราบสาเหตุ'}`, 'error');
+          log(key, `[Worker ${key}] สคริปต์หยุดเพราะเกิดข้อผิดพลาด: ${result?.error || 'ไม่ทราบสาเหตุ'}`, 'error');
           return;
         }
 
-        log(key, `[Start Script All] สคริปต์ "${resolved.name}" จบการทำงาน`, 'success');
+        log(key, `[Worker ${key}] สคริปต์ "${resolved.name}" จบการทำงาน`, 'success');
       })
-      .catch((err) => {
-        if (controller.signal.aborted) {
-          log(key, `[Start Script All] หยุดสคริปต์ "${resolved.name}" แล้ว`, 'warn');
+      .catch((error) => {
+        if (worker.stopped) {
+          log(key, `[Worker ${key}] หยุดสคริปต์ "${resolved.name}" แล้ว`, 'warn');
         } else {
-          log(key, `[Start Script All] Runner error: ${err.message}`, 'error');
+          log(key, `[Worker ${key}] Runner error: ${error.message}`, 'error');
         }
       })
       .finally(() => {
-        if (activeJobs.get(key) === job) {
+        if (activeJobs.get(key) === worker) {
           activeJobs.delete(key);
+          portActivities.delete(key);
           notifyStatus();
         }
       });
@@ -146,15 +175,13 @@ function createScriptRunner({
       return { ok: false, error: resolved.error, started: [], skipped: [], failed: [] };
     }
 
-    // start() registers each job synchronously; Playwright work is scheduled in
-    // microtasks, so every Port begins connecting without waiting for the prior one.
     const started = [];
     const skipped = [];
     const failed = [];
 
     for (const target of eligibleTargets) {
       const key = targetKeyOf(target);
-      const result = start(target, resolved.name);
+      const result = start(target, resolved.name, { source: 'script-all' });
       if (result.ok) {
         started.push({ key, name: target.name || key });
       } else if (/กำลังทำงานอยู่แล้ว/.test(result.error || '')) {
@@ -177,26 +204,32 @@ function createScriptRunner({
 
   function stop(targetKey) {
     const key = String(targetKey || '').trim();
-    const job = activeJobs.get(key);
-    if (!job) {
+    const worker = activeJobs.get(key);
+    if (!worker) {
       return { ok: false, error: `Port ${key || '(ไม่ระบุ)'} ไม่ได้กำลังทำงาน` };
     }
 
-    if (!job.controller.signal.aborted) {
-      job.controller.abort();
-      log(key, '[Start Script All] ส่งสัญญาณหยุดไปยัง Playwright แล้ว', 'warn');
+    worker.stop();
+    const activity = portActivities.get(key);
+    if (activity) {
+      portActivities.set(key, { ...activity, phase: 'stopping', updatedAt: Date.now() });
+      notifyStatus();
     }
+    log(key, `[Worker ${key}] ส่งสัญญาณหยุดแล้ว`, 'warn');
     return { ok: true, targetKey: key };
   }
 
   function stopAll() {
     const keys = getRunningKeys();
-    for (const [key, job] of activeJobs) {
-      if (!job.controller.signal.aborted) {
-        job.controller.abort();
-        log(key, '[Start Script All] ส่งสัญญาณ Stop All แล้ว', 'warn');
+    for (const [key, worker] of activeJobs) {
+      worker.stop();
+      const activity = portActivities.get(key);
+      if (activity) {
+        portActivities.set(key, { ...activity, phase: 'stopping', updatedAt: Date.now() });
       }
+      log(key, `[Worker ${key}] ส่งสัญญาณ Stop All แล้ว`, 'warn');
     }
+    notifyStatus();
     return { ok: true, stopping: keys };
   }
 
@@ -205,7 +238,8 @@ function createScriptRunner({
     startAll,
     stop,
     stopAll,
-    getRunningKeys
+    getRunningKeys,
+    getPortActivities
   };
 }
 

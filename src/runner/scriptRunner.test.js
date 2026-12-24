@@ -151,3 +151,96 @@ test('Start Script All skips already-running Ports and starts the remaining ones
   assert.ok(controllers.every((signal) => signal.aborted));
   assert.deepEqual(runner.getRunningKeys(), []);
 });
+
+test('a dedicated Port Worker is created for each enabled Port and supports independent stop', async () => {
+  const { createPortWorker } = require('./portWorker');
+  const workers = new Map();
+  const logs = [];
+  const eightTargets = Array.from({ length: 8 }, (_, index) => ({
+    id: String(index + 1), name: `Port-${9101 + index}`, host: '127.0.0.1', port: 9101 + index, enabled: true
+  }));
+  const runner = createScriptRunner({
+    getScripts: () => scripts,
+    onLog: (...args) => logs.push(args),
+    onStatusChange: () => {},
+    runScript: ({ signal }) => new Promise((resolve) => {
+      signal.addEventListener('abort', () => resolve({ ok: false, cancelled: true }), { once: true });
+    }),
+    workerFactory: (options, execute) => {
+      const worker = createPortWorker({ options, execute });
+      workers.set(`${options.target.host}:${options.target.port}`, worker);
+      return worker;
+    }
+  });
+
+  const started = await runner.startAll(eightTargets, 'สคริปต์ทดสอบ');
+  await nextTurn();
+  assert.equal(started.started.length, 8);
+  assert.equal(workers.size, 8);
+  assert.equal(runner.getRunningKeys().length, 8);
+  assert.ok(logs.some(([key, message]) => key === '127.0.0.1:9108' && /เริ่มสคริปต์/.test(message)));
+
+  assert.equal(runner.stop('127.0.0.1:9108').ok, true);
+  await nextTurn();
+  await nextTurn();
+  assert.equal(runner.getRunningKeys().includes('127.0.0.1:9108'), false);
+  assert.equal(runner.getRunningKeys().length, 7);
+
+  runner.stopAll();
+  await nextTurn();
+  await nextTurn();
+  assert.deepEqual(runner.getRunningKeys(), []);
+});
+
+
+test('per-Port activity records source, script name and independent stopping state', async () => {
+  let finish;
+  const changes = [];
+  const runner = createScriptRunner({
+    getScripts: () => scripts,
+    onLog: () => {},
+    onStatusChange: (keys, activities) => changes.push({ keys, activities }),
+    runScript: ({ signal }) => new Promise((resolve) => {
+      finish = resolve;
+      signal.addEventListener('abort', () => resolve({ ok: false, cancelled: true }), { once: true });
+    })
+  });
+
+  const started = runner.start(targets[0], 'สคริปต์ทดสอบ', { source: 'script-single' });
+  assert.equal(started.ok, true);
+  assert.equal(runner.getPortActivities()['127.0.0.1:9101'].source, 'script-single');
+  assert.equal(runner.getPortActivities()['127.0.0.1:9101'].phase, 'starting');
+
+  await nextTurn();
+  assert.equal(runner.getPortActivities()['127.0.0.1:9101'].phase, 'running');
+
+  assert.equal(runner.stop('127.0.0.1:9101').ok, true);
+  assert.equal(runner.getPortActivities()['127.0.0.1:9101'].phase, 'stopping');
+  await nextTurn();
+  await nextTurn();
+  assert.deepEqual(runner.getPortActivities(), {});
+  assert.ok(changes.some((change) => change.activities['127.0.0.1:9101']?.phase === 'stopping'));
+  assert.equal(typeof finish, 'function');
+});
+
+test('Start Script All tags each active Port with the Start Script All source', async () => {
+  const runner = createScriptRunner({
+    getScripts: () => scripts,
+    onLog: () => {},
+    onStatusChange: () => {},
+    runScript: ({ signal }) => new Promise((resolve) => {
+      signal.addEventListener('abort', () => resolve({ ok: false, cancelled: true }), { once: true });
+    })
+  });
+
+  const result = await runner.startAll(targets.slice(0, 2), 'สคริปต์ทดสอบ');
+  assert.equal(result.ok, true);
+  await nextTurn();
+  const activity = runner.getPortActivities();
+  assert.equal(activity['127.0.0.1:9101'].source, 'script-all');
+  assert.equal(activity['127.0.0.1:9102'].source, 'script-all');
+  runner.stopAll();
+  await nextTurn();
+  await nextTurn();
+  assert.deepEqual(runner.getPortActivities(), {});
+});

@@ -3,6 +3,7 @@ window.NCBotCore = (() => {
     targets: [],
     scripts: {},
     runningKeys: [],
+    portActivities: {},
     workflowStatus: { running: false, phase: 'idle', cycle: 0, currentGroup: null },
     activeTab: '1'
   };
@@ -11,6 +12,11 @@ window.NCBotCore = (() => {
   const stateListeners = new Set();
 
   const logBox = document.getElementById('logBox');
+  const logTabBar = document.getElementById('logTabBar');
+  const logEntries = [];
+  const logCounts = new Map();
+  const MAX_LOG_ENTRIES = 2500;
+  let activeLogFilter = 'ALL';
   const globalStatusBadge = document.getElementById('globalStatusBadge');
   const globalScriptSelect = document.getElementById('globalScriptSelect');
   const workflowTopStatus = document.getElementById('workflowTopStatus');
@@ -28,13 +34,96 @@ window.NCBotCore = (() => {
       .replaceAll('"', '&quot;');
   }
 
-  function appendLog({ time, target, level, message }) {
+  function getLogTargets() {
+    return state.targets
+      .map((target) => {
+        const rawHost = String(target.host || '127.0.0.1').trim().toLowerCase();
+        const host = rawHost === 'localhost' ? '127.0.0.1' : rawHost;
+        return {
+          key: `${host}:${Number(target.port)}`,
+          label: String(target.name || `Port ${target.port}`),
+          port: Number(target.port)
+        };
+      })
+      .filter((target, index, list) => Number.isInteger(target.port)
+        && list.findIndex((item) => item.key === target.key) === index)
+      .sort((a, b) => a.port - b.port);
+  }
+
+  function renderLogTabs() {
+    if (!logTabBar) return;
+    const targets = getLogTargets();
+    if (activeLogFilter !== 'ALL' && !targets.some((item) => item.key === activeLogFilter)) {
+      activeLogFilter = 'ALL';
+    }
+    const tabs = [{ key: 'ALL', label: 'Log รวม' }, ...targets.map((item) => ({
+      key: item.key,
+      label: `Port ${item.port}`
+    }))];
+    logTabBar.innerHTML = '';
+    for (const tab of tabs) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `log-tab-btn${activeLogFilter === tab.key ? ' active' : ''}`;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(activeLogFilter === tab.key));
+      button.textContent = tab.label;
+      const count = tab.key === 'ALL' ? logEntries.length : (logCounts.get(tab.key) || 0);
+      const countNode = document.createElement('span');
+      countNode.className = 'log-tab-count';
+      countNode.textContent = String(count);
+      button.appendChild(countNode);
+      button.addEventListener('click', () => {
+        activeLogFilter = tab.key;
+        renderLogTabs();
+        renderLogEntries();
+      });
+      logTabBar.appendChild(button);
+    }
+  }
+
+  function renderLogEntries() {
     if (!logBox) return;
-    const div = document.createElement('div');
-    div.className = `log-${level || 'info'}`;
-    div.textContent = `[${time || nowTime()}] [${target || 'SYSTEM'}] ${message}`;
-    logBox.appendChild(div);
+    const visible = activeLogFilter === 'ALL'
+      ? logEntries
+      : logEntries.filter((entry) => entry.target === activeLogFilter);
+    const fragment = document.createDocumentFragment();
+    for (const entry of visible.slice(-MAX_LOG_ENTRIES)) {
+      const div = document.createElement('div');
+      div.className = `log-${entry.level || 'info'}`;
+      div.textContent = `[${entry.time}] [${entry.target}] ${entry.message}`;
+      fragment.appendChild(div);
+    }
+    logBox.replaceChildren(fragment);
     logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  function appendLog({ time, target, level, message }) {
+    const entry = {
+      time: time || nowTime(),
+      target: String(target || 'SYSTEM'),
+      level: level || 'info',
+      message: String(message ?? '')
+    };
+    logEntries.push(entry);
+    logCounts.set(entry.target, (logCounts.get(entry.target) || 0) + 1);
+    if (logEntries.length > MAX_LOG_ENTRIES) {
+      const removed = logEntries.splice(0, logEntries.length - MAX_LOG_ENTRIES);
+      for (const oldEntry of removed) {
+        const nextCount = Math.max(0, (logCounts.get(oldEntry.target) || 0) - 1);
+        if (nextCount) logCounts.set(oldEntry.target, nextCount);
+        else logCounts.delete(oldEntry.target);
+      }
+    }
+    renderLogTabs();
+    if (activeLogFilter === 'ALL' || activeLogFilter === entry.target) {
+      const div = document.createElement('div');
+      div.className = `log-${entry.level}`;
+      div.textContent = `[${entry.time}] [${entry.target}] ${entry.message}`;
+      logBox?.appendChild(div);
+      while (logBox && logBox.childElementCount > MAX_LOG_ENTRIES) logBox.firstElementChild?.remove();
+      if (logBox) logBox.scrollTop = logBox.scrollHeight;
+    }
   }
 
   function formatWorkflowCountdown(totalSeconds) {
@@ -105,12 +194,14 @@ window.NCBotCore = (() => {
 
   function notifyStateChanged() {
     renderGlobalStatus();
+    renderLogTabs();
     for (const fn of stateListeners) {
       try {
         fn({
           targets: [...state.targets],
           scripts: { ...state.scripts },
           runningKeys: [...state.runningKeys],
+          portActivities: { ...state.portActivities },
           workflowStatus: { ...state.workflowStatus }
         });
       } catch (err) {
@@ -127,6 +218,7 @@ window.NCBotCore = (() => {
 
       state.targets = Array.isArray(data.targets) ? data.targets : [];
       state.runningKeys = Array.isArray(data.running) ? data.running : [];
+      state.portActivities = data.portActivities && typeof data.portActivities === 'object' ? data.portActivities : {};
       state.scripts = data.scripts && typeof data.scripts === 'object' ? data.scripts : {};
 
       if (globalScriptSelect) {
@@ -159,13 +251,19 @@ window.NCBotCore = (() => {
         body: JSON.stringify({ targetKey: key, scriptName })
       });
       const data = await res.json();
-      if (!res.ok) {
+      if (!res.ok || !data.ok) {
         appendLog({ target: key, level: 'error', message: data.error || 'สั่งงานไม่สำเร็จ' });
+        await syncFromServer();
+        return { ok: false, error: data.error || 'สั่งงานไม่สำเร็จ' };
       }
+      appendLog({ target: key, level: 'success', message: `ส่งคำสั่งเริ่ม Script "${scriptName}" แล้ว` });
+      await syncFromServer();
+      return { ok: true, data };
     } catch (err) {
       appendLog({ target: key, level: 'error', message: `สั่ง Start ผิดพลาด: ${err.message}` });
+      await syncFromServer();
+      return { ok: false, error: err.message };
     }
-    await syncFromServer();
   }
 
   async function stopTargetByKey(key) {
@@ -176,13 +274,19 @@ window.NCBotCore = (() => {
         body: JSON.stringify({ targetKey: key })
       });
       const data = await res.json();
-      if (!res.ok) {
+      if (!res.ok || !data.ok) {
         appendLog({ target: key, level: 'error', message: data.error || 'หยุดงานไม่สำเร็จ' });
+        await syncFromServer();
+        return { ok: false, error: data.error || 'หยุดงานไม่สำเร็จ' };
       }
+      appendLog({ target: key, level: 'warn', message: 'ส่งคำสั่งหยุดเฉพาะ Port แล้ว' });
+      await syncFromServer();
+      return { ok: true, data };
     } catch (err) {
       appendLog({ target: key, level: 'error', message: `สั่ง Stop ผิดพลาด: ${err.message}` });
+      await syncFromServer();
+      return { ok: false, error: err.message };
     }
-    await syncFromServer();
   }
 
   function registerTab(tabId, handlers) {
@@ -318,7 +422,17 @@ window.NCBotCore = (() => {
     });
 
     document.getElementById('btnClearLog')?.addEventListener('click', () => {
-      if (logBox) logBox.innerHTML = '';
+      if (activeLogFilter === 'ALL') {
+        logEntries.length = 0;
+        logCounts.clear();
+      } else {
+        for (let index = logEntries.length - 1; index >= 0; index -= 1) {
+          if (logEntries[index].target === activeLogFilter) logEntries.splice(index, 1);
+        }
+        logCounts.delete(activeLogFilter);
+      }
+      renderLogTabs();
+      renderLogEntries();
     });
 
     window.addEventListener('error', (event) => {
@@ -339,6 +453,7 @@ window.NCBotCore = (() => {
     if (msg.type === 'log') appendLog(msg.data);
     if (msg.type === 'status') {
       state.runningKeys = Array.isArray(msg.running) ? msg.running : [];
+      state.portActivities = msg.portActivities && typeof msg.portActivities === 'object' ? msg.portActivities : state.portActivities;
       notifyStateChanged();
     }
     if (msg.type === 'targets') {
@@ -364,6 +479,8 @@ window.NCBotCore = (() => {
 
   initGlobalEvents();
   renderWorkflowTopStatus();
+  renderLogTabs();
+  renderLogEntries();
   // นับถอยหลังในหน้าเว็บจาก nextRunAt ที่เซิร์ฟเวอร์ส่งมา โดยไม่ต้อง poll เซิร์ฟเวอร์ทุกวินาที
   window.setInterval(renderWorkflowTopStatus, 1000);
 
@@ -380,6 +497,7 @@ window.NCBotCore = (() => {
     getTargets: () => [...state.targets],
     getScripts: () => ({ ...state.scripts }),
     getRunningKeys: () => [...state.runningKeys],
+    getPortActivities: () => ({ ...state.portActivities }),
     getWorkflowStatus: () => ({ ...state.workflowStatus })
   };
 })();

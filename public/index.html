@@ -47,12 +47,21 @@
         </div>
       </div>
 
+      <div class="port-control-toolbar" aria-label="ควบคุม Script ราย Port">
+        <label for="targetControlSelect">เลือก Port</label>
+        <select id="targetControlSelect" title="เลือก Port ที่ต้องการเริ่มหรือหยุด" style="min-width: 230px;"></select>
+        <button id="btnStartSelectedPort" class="btn-start" type="button">Start Port</button>
+        <button id="btnStopSelectedPort" class="btn-stop" type="button">Stop Port</button>
+        <span id="portControlHint" class="port-control-hint">ใช้ Script ที่เลือกด้านบนเหมือน Start Script All · Port ที่รันอยู่แล้วจะถูกข้ามเมื่อกด Start Script All</span>
+      </div>
+
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th style="width: 55px;">ลำดับ</th>
               <th>ใช้งาน</th>
+              <th>สถานะ</th>
               <th>ชื่อ</th>
               <th>Port (Host:Port)</th>
               <th>สถานะ / Ping / ล่าสุด</th>
@@ -345,9 +354,10 @@ end if</pre>
   <section class="log-section">
     <div class="log-header">
       <span>Log การทำงาน</span>
-      <button id="btnClearLog" style="height: 26px; font-size: 12px;">Clear Log</button>
+      <button id="btnClearLog" style="height: 26px; font-size: 12px;">Clear Log ที่เลือก</button>
     </div>
-    <div id="logBox"></div>
+    <div id="logTabBar" class="log-tab-bar" role="tablist" aria-label="เลือก Log ตาม Port"></div>
+    <div id="logBox" aria-live="polite"></div>
   </section>
 
   <script src="/js/core.js"></script>

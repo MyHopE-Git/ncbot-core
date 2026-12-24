@@ -958,5 +958,9 @@
     "} else {",
     "    console.log(\"ไม่มีอุปกรณ์ให้ขาย ข้ามขั้นตอน\");",
     "}"
+  ],
+  "test": [
+    "await page.waitForTimeout(1000);",
+    " console.log(\"test เสร็จ\"); "
   ]
 }

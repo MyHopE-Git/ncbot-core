@@ -49,7 +49,7 @@ function pushLog(targetKey, message, level = 'info') {
 const runner = createScriptRunner({
   getScripts: () => readJsonSafe(SCRIPTS_FILE, {}),
   onLog: (targetKey, message, level) => pushLog(targetKey, message, level),
-  onStatusChange: (runningKeys) => broadcast({ type: 'status', running: runningKeys })
+  onStatusChange: (runningKeys, portActivities) => broadcast({ type: 'status', running: runningKeys, portActivities })
 });
 
 const workflowRunner = createWorkflowRunner({
@@ -76,7 +76,11 @@ app.use('/api/script-studio', createScriptStudioRouter({
 app.use('/api/workflows', createWorkflowsRouter({ workflowRunner, runner }));
 
 wss.on('connection', (ws) => {
-  ws.send(JSON.stringify({ type: 'status', running: runner.getRunningKeys() }));
+  ws.send(JSON.stringify({
+    type: 'status',
+    running: runner.getRunningKeys(),
+    portActivities: runner.getPortActivities()
+  }));
   ws.send(JSON.stringify({ type: 'workflow-status', status: workflowRunner.getStatus() }));
 });
 

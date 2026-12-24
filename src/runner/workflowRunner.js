@@ -58,8 +58,11 @@ function buildGroupCode(group, scripts, log = () => {}) {
   return blocks.join('\n\n');
 }
 
-function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onStatusChange }) {
-  const { runPlaywrightScript } = require('../edge/playwrightEdge');
+function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onStatusChange, runScript }) {
+  const executePlaywrightScript = runScript || ((options) => {
+    const { runPlaywrightScript } = require('../edge/playwrightEdge');
+    return runPlaywrightScript(options);
+  });
   let activeRun = null;
   let lastStatus = {
     running: false,
@@ -68,7 +71,8 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
     currentGroup: null,
     startedAt: null,
     nextRunAt: null,
-    nextRunInSeconds: null
+    nextRunInSeconds: null,
+    queuedTargets: []
   };
 
   function log(targetKey, message, level = 'info') {
@@ -82,6 +86,15 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
 
   function targetKeyOf(target) {
     return `${normalizeHost(target.host)}:${Number(target.port)}`;
+  }
+
+  function normalizeTargetKey(value) {
+    const key = String(value || '').trim();
+    const separator = key.lastIndexOf(':');
+    if (separator <= 0) return key;
+    const host = normalizeHost(key.slice(0, separator));
+    const port = Number(key.slice(separator + 1));
+    return Number.isInteger(port) && port >= 1 && port <= 65535 ? `${host}:${port}` : key;
   }
 
   function sleepInterruptible(ms, runState) {
@@ -105,7 +118,8 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
 
   async function runGroup(group, runState, cycle, groupIndex, groupCount, showMouseOverlay = true) {
     const targets = getTargets();
-    const target = targets.find((item) => targetKeyOf(item) === String(group.targetKey || '').trim());
+    const normalizedGroupKey = normalizeTargetKey(group.targetKey);
+    const target = targets.find((item) => targetKeyOf(item) === normalizedGroupKey);
 
     if (!target) {
       log(group.targetKey || group.name, `ข้ามกลุ่ม "${group.name}": ไม่พบ Target/Port ที่ผูกไว้`, 'error');
@@ -132,13 +146,13 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
     publish({
       phase: 'running-group',
       currentGroup: group.name,
-      currentTarget: group.targetKey,
+      currentTarget: targetKeyOf(target),
       groupIndex,
       groupCount
     });
     log(group.targetKey, `เริ่มกลุ่มงาน "${group.name}" (ลำดับ ${group.order || groupIndex})`, 'success');
 
-    const result = await runPlaywrightScript({
+    const result = await executePlaywrightScript({
       target,
       code,
       timeoutMs: 300000,
@@ -174,13 +188,16 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
         }
 
         cycle += 1;
-        publish({ cycle, phase: 'running-cycle', currentGroup: null, currentTarget: null, nextRunAt: null, nextRunInSeconds: null });
+        const cycleTargets = Array.from(new Set(groups.map((group) => normalizeTargetKey(group.targetKey)).filter(Boolean)));
+        publish({ cycle, phase: 'running-cycle', currentGroup: null, currentTarget: null, queuedTargets: cycleTargets, nextRunAt: null, nextRunInSeconds: null });
         log('WORKFLOW', `========== เริ่มรอบที่ ${cycle} (${groups.length} กลุ่ม) ==========`, 'info');
 
         let executedGroups = 0;
         for (let i = 0; i < groups.length; i += 1) {
           if (runState.stopped) break;
           const group = groups[i];
+          const queuedTargets = Array.from(new Set(groups.slice(i + 1).map((item) => normalizeTargetKey(item.targetKey)).filter(Boolean)));
+          publish({ queuedTargets });
           const didRun = await runGroup(group, runState, cycle, i + 1, groups.length, settings.mouseOverlayEnabled !== false);
           if (didRun) executedGroups += 1;
         }
@@ -200,6 +217,7 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
           phase: 'waiting',
           currentGroup: null,
           currentTarget: null,
+          queuedTargets: cycleTargets,
           nextRunInSeconds: intervalSeconds,
           nextRunAt: Date.now() + intervalSeconds * 1000
         });
@@ -219,6 +237,7 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
         groupCount: 0,
         nextRunInSeconds: null,
         nextRunAt: null,
+        queuedTargets: [],
         stoppedAt: Date.now()
       });
       log('WORKFLOW', runState.stopped ? 'ได้รับคำสั่งหยุด Workflow แล้ว' : 'Workflow จบการทำงานแล้ว', 'warn');
@@ -251,7 +270,8 @@ function createWorkflowRunner({ getWorkflows, getScripts, getTargets, onLog, onS
       startedAt: Date.now(),
       stoppedAt: null,
       nextRunAt: null,
-      nextRunInSeconds: null
+      nextRunInSeconds: null,
+      queuedTargets: []
     });
     log('WORKFLOW', 'เริ่ม Workflow Scheduler', 'success');
     void runLoop(runState);
